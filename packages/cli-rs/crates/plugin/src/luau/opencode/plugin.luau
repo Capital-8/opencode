@@ -1844,13 +1844,88 @@ export type AutomationTriggerEvery = {
     tz: string?,
 }
 
---- A stored blob, such as a generated video, which outlives the job that made it
-export type BlobID = string
-
-export type BlobInfo = {
+export type BlobAudio = {
+    type: "audio",
     id: BlobID,
+    sessionID: SessionID?,
     mime: string,
     bytes: number,
+    name: string?,
+    metadata: BlobMetadata?,
+    time: {
+        created: number,
+        updated: number,
+    },
+    durationMs: number?,
+}
+
+export type BlobFile = {
+    type: "file",
+    id: BlobID,
+    sessionID: SessionID?,
+    mime: string,
+    bytes: number,
+    name: string?,
+    metadata: BlobMetadata?,
+    time: {
+        created: number,
+        updated: number,
+    },
+}
+
+--- A stored blob, such as a generated video or an uploaded image
+export type BlobID = string
+
+export type BlobImage = {
+    type: "image",
+    id: BlobID,
+    sessionID: SessionID?,
+    mime: string,
+    bytes: number,
+    name: string?,
+    metadata: BlobMetadata?,
+    time: {
+        created: number,
+        updated: number,
+    },
+    size: BlobSize?,
+}
+
+export type BlobInfo = (BlobImage | BlobVideo | BlobAudio | BlobFile)
+
+--- Opaque pagination cursor returned as cursor.previous or cursor.next in the previous response.
+export type BlobListCursor = string
+
+export type BlobListResponse = {
+    data: { BlobInfo },
+    cursor: {
+        previous: BlobListCursor?,
+        next: BlobListCursor?,
+    },
+}
+
+export type BlobMetadata = { [string]: any }
+
+--- Display size in pixels, rotation applied, read from the bytes when stored
+export type BlobSize = {
+    width: number,
+    height: number,
+}
+
+export type BlobVideo = {
+    type: "video",
+    id: BlobID,
+    sessionID: SessionID?,
+    mime: string,
+    bytes: number,
+    name: string?,
+    metadata: BlobMetadata?,
+    time: {
+        created: number,
+        updated: number,
+    },
+    size: BlobSize?,
+    durationMs: number?,
 }
 
 export type CommandInfo = {
@@ -1991,6 +2066,7 @@ export type ConfigInfoEncoded = {
         todo: boolean?,
         media_blob: boolean?,
         artifacts: boolean?,
+        blob_catalog: boolean?,
         console_watches: boolean?,
         recommended_api: boolean?,
         model_speeds: boolean?,
@@ -5240,9 +5316,30 @@ export type Client = {
             }) -> (AutomationInfo?, string?),
         },
         blob: {
-            get: (input: {
-                id: string,
+            content: (input: {
+                blobID: string,
             }) -> (string?, string?),
+            create: (input: {
+                name: string?,
+                sessionID: string?,
+                payload: string,
+            }) -> (BlobInfo?, string?),
+            get: (input: {
+                blobID: string,
+            }) -> (BlobInfo?, string?),
+            list: (input: {
+                sessionID: string?,
+                limit: number?,
+                cursor: string?,
+            }?) -> (BlobListResponse?, string?),
+            remove: (input: {
+                blobID: string,
+            }) -> (nil, string?),
+            update: (input: {
+                blobID: string,
+                name: string?,
+                metadata: BlobMetadata?,
+            }) -> (BlobInfo?, string?),
         },
         browser: {
             tunnel: (input: {}?) -> (boolean?, string?),
