@@ -2,6 +2,7 @@ export * as SubagentReport from "./subagent-report.js"
 
 import { Automation } from "@opencode/schema/automation"
 import { Effect, Result } from "effect"
+import { CodeModeAgents } from "../../codemode/agents.js"
 import type { Job } from "../../job.js"
 import { SessionBackground } from "../background.js"
 import { SessionInbox } from "../inbox.js"
@@ -72,9 +73,27 @@ export const make = (deps: Deps) => {
     return undefined
   })
 
+  const hasInactiveWorkerAncestor = Effect.fnUntraced(function* (sessionID: SessionSchema.ID) {
+    const seen = new Set<SessionSchema.ID>()
+    let current: SessionSchema.ID | undefined = sessionID
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current)
+      if (CodeModeAgents.isStopping(current)) return true
+      const session: SessionSchema.Info | undefined = yield* deps.store.get(current)
+      if (!session) return false
+      if (CodeModeAgents.isClosedWorker(session.id, session.metadata)) return true
+      current = session.parentID
+    }
+    return false
+  })
+
   const deliverReport = Effect.fnUntraced(function* (report: Job.SubagentOutboxReport) {
     const parentID = report.recovery.parentSessionID
-    if (!(yield* deps.store.get(parentID))) {
+    if (
+      !(yield* deps.store.get(parentID)) ||
+      CodeModeAgents.isStopping(report.recovery.childSessionID) ||
+      (yield* hasInactiveWorkerAncestor(parentID))
+    ) {
       yield* deps.jobs.completeBackground(report.notificationID)
       return
     }
@@ -125,7 +144,7 @@ export const make = (deps: Deps) => {
     )
     if (!delivered) return
     const parent = yield* deps.store.get(parentID)
-    if (parent && !parent.revert) yield* deps.wake(parentID)
+    if (parent && !parent.revert && !(yield* hasInactiveWorkerAncestor(parentID))) yield* deps.wake(parentID)
   })
 
   const prepare = Effect.fnUntraced(function* (
@@ -136,8 +155,14 @@ export const make = (deps: Deps) => {
     periods.delete(sessionID)
     const jobState = yield* deps.jobs.prepareSubagentReport(sessionID, period?.boundGeneration)
     const initial = yield* deps.store.get(sessionID)
-    // An automation run's child finishes quietly; only a follow-up the parent sent through a Job reports back.
-    if ((!initial?.parentID || Automation.isRunSession(sessionID)) && jobState.mode === "none") {
+    // An automation run's child finishes quietly, and so does a Code Mode worker (whose script reads its result);
+    // only a follow-up the parent sent through a Job reports back.
+    if (
+      (!initial?.parentID ||
+        Automation.isRunSession(sessionID) ||
+        CodeModeAgents.sessionMarker(initial.id, initial.metadata) !== undefined) &&
+      jobState.mode === "none"
+    ) {
       return {
         commit: () => deps.store.release(sessionID),
         deliver: Effect.void,
@@ -157,7 +182,12 @@ export const make = (deps: Deps) => {
         yield* deps.store.release(sessionID)
         const child = yield* deps.store.get(sessionID)
         const parent = child?.parentID ? yield* deps.store.get(child.parentID) : undefined
-        if (!child?.parentID || !parent) {
+        if (
+          !child?.parentID ||
+          !parent ||
+          CodeModeAgents.isStopping(sessionID) ||
+          (yield* hasInactiveWorkerAncestor(parent.id))
+        ) {
           if (jobState.mode === "background") {
             yield* deps.jobs.deleteBackgroundRow(jobState.notificationID)
             box.postCommit = { type: "cleanup", notificationID: jobState.notificationID }
