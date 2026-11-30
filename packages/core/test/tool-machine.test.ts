@@ -9,6 +9,7 @@ import { FileWrite } from "@opencode/core/file-write"
 import { Flag } from "@opencode/core/flag"
 import { Join } from "@opencode/core/machine/join"
 import { Location } from "@opencode/core/location"
+import { Machine } from "@opencode/core/machine/index"
 import { Machines } from "@opencode/core/machine/machines"
 import { Permission } from "@opencode/core/permission"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -25,11 +26,16 @@ import { codeModeListings, executeTool, registerToolPlugin, toolIdentity, toolNo
 
 /** Every approval the tools asked for, in order. */
 const assertions: Permission.AssertInput[] = []
-const makeGraph = (options?: { readonly environment?: Environment.Interface }) =>
+const makeGraph = (options?: {
+  readonly environment?: Environment.Interface
+  readonly assert?: Permission.Interface["assert"]
+}) =>
   AppNodeBuilder.build(
     LayerNode.group([Environment.node, Tool.node, Machines.node, FileAccess.node, FileWrite.node, Permission.node]),
     [
-      ...toolNodeReplacements(permissionLayer({ assert: (input) => Effect.sync(() => void assertions.push(input)) })),
+      ...toolNodeReplacements(
+        permissionLayer({ assert: options?.assert ?? ((input) => Effect.sync(() => void assertions.push(input))) }),
+      ),
       ...(options?.environment
         ? [Environment.node.replace(Layer.succeed(Environment.Service, options.environment))]
         : []),
@@ -41,6 +47,9 @@ const makeGraph = (options?: { readonly environment?: Environment.Interface }) =
 
 const graph = makeGraph()
 const it = testEffect(graph)
+const denying = testEffect(
+  makeGraph({ assert: () => Effect.fail(new Permission.CorrectedError({ feedback: "not now" })) }),
+)
 // The file tools read machine paths only while the flag is on where they run.
 const on = testEffect(Layer.succeed(Flag.Overrides, "machines"))
 
@@ -104,6 +113,7 @@ describe("MachineTools", () => {
         "machine.list",
         "machine.move",
         "machine.unforward",
+        "machine.update",
       ])
       expect(yield* list(registry)).toEqual({ machines: [] })
     }),
@@ -198,6 +208,73 @@ describe("MachineTools", () => {
     }).pipe(Effect.provide(graph)),
   )
 
+  it.effect("updates a machine's worker once approved, reporting its version in the list", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup("machines")
+      const machines = yield* Machines.Service
+      const gpu = yield* machines.add("gpu")
+      const worker = yield* makeWorker({ connect: (connection) => machines.connect(gpu, connection) }, makePeers(), {
+        os: "linux",
+        home: "/home/worker",
+        version: "0.1.0",
+      })
+      yield* worker.restore
+      expect(yield* list(registry)).toEqual({
+        machines: [{ id: "gpu", status: { type: "online", os: "linux", arch: "x64", version: "0.1.0" } }],
+      })
+
+      assertions.length = 0
+      expect(JSON.parse(yield* run(registry, `return await tools.machine.update({ machine: "gpu" })`))).toEqual({
+        machine: "gpu",
+        version: Machine.WORKER_VERSION,
+        state: "downloading",
+        runningProcesses: 0,
+        activeForwards: 0,
+      })
+      expect(assertions.map((input) => [input.action, input.resources, input.save])).toEqual([
+        ["machine_update", ["gpu"], ["gpu"]],
+      ])
+      expect(
+        JSON.parse(
+          yield* run(
+            registry,
+            `return await tools.machine.update({ machine: "gpu", version: "0.1.0", mode: "force" })`,
+          ),
+        ),
+      ).toMatchObject({ machine: "gpu", version: "0.1.0", state: "up-to-date" })
+      expect(worker.received.filter((message) => message.type === "update")).toEqual([
+        { type: "update", req: 1, version: Machine.WORKER_VERSION, mode: "drain" },
+        { type: "update", req: 2, version: "0.1.0", mode: "force" },
+      ])
+
+      assertions.length = 0
+      expect(
+        yield* run(registry, `return await tools.machine.update({ machine: "gpu", version: "../evil" })`),
+      ).toContain("version: Expected a string matching")
+      expect(yield* run(registry, `return await tools.machine.update({ machine: "local" })`)).toContain(
+        "machine: Expected a name other than local",
+      )
+      expect(yield* run(registry, `return await tools.machine.update({ machine: "ghost" })`)).toContain(
+        'No machine named "ghost".',
+      )
+      expect(assertions.map((input) => input.resources)).toEqual([["ghost"]])
+      expect(worker.received.filter((message) => message.type === "update")).toHaveLength(2)
+    }),
+  )
+
+  denying.effect("refuses an update the user does not approve, sending nothing", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup("machines")
+      const machines = yield* Machines.Service
+      const gpu = yield* machines.add("gpu")
+      const worker = yield* makeWorker({ connect: (connection) => machines.connect(gpu, connection) })
+      yield* worker.restore
+      const text = yield* run(registry, `return await tools.machine.update({ machine: "gpu" })`)
+      expect(text).toContain("not now")
+      expect(worker.received.filter((message) => message.type === "update")).toEqual([])
+    }),
+  )
+
   on.effect("refuses a copy with an end on this server", () =>
     Effect.gen(function* () {
       const registry = yield* setup("machines")
@@ -235,6 +312,7 @@ describe("MachineTools", () => {
         "machine.list",
         "machine.move",
         "machine.unforward",
+        "machine.update",
       ])
     }).pipe(Effect.provide(makeGraph({ environment: Environment.bare() }))),
   )

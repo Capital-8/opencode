@@ -1070,7 +1070,7 @@ export type ArtifactInfo = {
 export type MachineStatus =
   | { type: "unpaired" }
   | { type: "offline" }
-  | { type: "online"; os: string; arch: string; connection?: MachineTransport }
+  | { type: "online"; os: string; arch: string; version?: string; connection?: MachineTransport }
   | { type: "incompatible"; reason: MachineRefusal }
 
 export type MachineInvite = {

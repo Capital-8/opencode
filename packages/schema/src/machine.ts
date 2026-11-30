@@ -41,6 +41,8 @@ export const Status = Schema.Union([
     type: Schema.Literal("online"),
     os: Schema.String,
     arch: Schema.String,
+    /** The worker's version, when it reports one. */
+    version: Schema.optionalKey(Schema.String),
     connection: Schema.optionalKey(Transport),
   }),
   /** The worker's last connection was refused, and none has been served since. */

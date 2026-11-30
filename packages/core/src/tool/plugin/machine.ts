@@ -7,6 +7,7 @@ import { Environment } from "../../environment/index.js"
 import { FileAccess } from "../../file-access.js"
 import { FileWrite } from "../../file-write.js"
 import { Flag } from "../../flag.js"
+import { Machine } from "../../machine/index.js"
 import { Machines } from "../../machine/machines.js"
 import { Permission } from "../../permission.js"
 
@@ -34,6 +35,17 @@ const UnforwardInput = Schema.Struct({
   id: Schema.String.annotate({ description: "The id `machine.forward` returned" }),
 })
 const UnforwardOutput = Schema.Struct({ removed: Schema.Boolean })
+const UpdateInput = Schema.Struct({
+  machine: Machines.Name.annotate({ description: "The machine whose worker updates" }),
+  version: Schema.optionalKey(Machine.Version).annotate({
+    description: `The worker version to run, such as ${Machine.WORKER_VERSION}. Defaults to ${Machine.WORKER_VERSION}, the one this server recommends.`,
+  }),
+  mode: Schema.optionalKey(Machine.UpdateMode).annotate({
+    description:
+      "`drain` (the default) waits for running commands and port forwards to finish, refusing new ones meanwhile. `force` stops them at once.",
+  }),
+})
+const UpdateOutput = Schema.Struct({ machine: Schema.String, ...Machine.UpdateResult.fields })
 
 export const Plugin = {
   id: "opencode.tool.machine",
@@ -90,7 +102,7 @@ export const Plugin = {
         editor.add({
           name: "list",
           description:
-            "List the machines: each one's name (`id`) and `status`: `online` with its system and chip (`os`, `arch`), `offline`, `unpaired` while it is still waiting to join, or `incompatible` with the `reason` its worker was refused.",
+            "List the machines: each one's name (`id`) and `status`: `online` with its system, chip and worker version (`os`, `arch`, `version`), `offline`, `unpaired` while it is still waiting to join, or `incompatible` with the `reason` its worker was refused.",
           input: Schema.Struct({}),
           output: ListOutput,
           options: { namespace: "machine", codemode: true },
@@ -143,7 +155,43 @@ export const Plugin = {
           options: { namespace: "machine", codemode: true },
           execute: (input) => Effect.map(machines.unforward(input.id), (removed) => ({ output: { removed } })),
         })
+        editor.add({
+          name: "update",
+          description:
+            "Update a machine's worker to another version, which it fetches and verifies from its own update source, then restarts on. The default `drain` mode waits for running commands and port forwards to finish, refusing new ones meanwhile; `force` stops them at once. Returns where the update is: `downloading`, `draining` (with the running commands and forwards it waits for), `restarting`, or `up-to-date`. The machine shows the new version in `machine.list` once it reconnects.",
+          input: UpdateInput,
+          output: UpdateOutput,
+          options: { namespace: "machine", codemode: true },
+          execute: (input, context) =>
+            Effect.gen(function* () {
+              yield* permission.assert({
+                action: "machine_update",
+                resources: [input.machine],
+                save: [input.machine],
+                ...Permission.invocation(context),
+              })
+              const result = yield* machines.update(Environment.ID.make(input.machine), input)
+              return { output: { machine: input.machine, ...result }, content: describeUpdate(input.machine, result) }
+            }).pipe(
+              Effect.mapError(
+                (error) => new ToolFailure({ message: `Unable to update ${input.machine}'s worker`, error }),
+              ),
+            ),
+        })
       })
       .pipe(Effect.orDie)
   }),
+}
+
+const describeUpdate = (machine: string, result: Machine.UpdateResult) => {
+  switch (result.state) {
+    case "up-to-date":
+      return `${machine}'s worker already runs ${result.version}.`
+    case "downloading":
+      return `${machine}'s worker is downloading ${result.version}.`
+    case "draining":
+      return `${machine}'s worker has ${result.version} ready and restarts on it once ${result.runningProcesses ?? 0} running commands and ${result.activeForwards ?? 0} port forwards finish.`
+    case "restarting":
+      return `${machine}'s worker is restarting on ${result.version}.`
+  }
 }

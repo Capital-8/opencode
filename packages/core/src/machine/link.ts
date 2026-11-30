@@ -7,7 +7,7 @@ import { Identity } from "./identity.js"
 import { Machine } from "./index.js"
 import { Machines } from "./machines.js"
 import { Noise } from "./noise.js"
-import { FromWorker, Hello, ToWorker } from "./wire.js"
+import { FromWorker, Hello, ToWorker, WORKER_VERSION } from "./wire.js"
 
 // The handshake that opens a link between the home (the OpenCode server) and a machine that connects to it: a worker
 // today, any client later. The side that opens the connection calls `dial`; the home calls `accept`. Both end holding
@@ -217,6 +217,22 @@ const serveWith = Effect.fnUntraced(function* (
   if (parsed._tag === "Rejected") {
     yield* logRefusal(accepted.machine, parsed.reason)
     yield* refused(accepted.machine, parsed.reason)
+    // Tells a worker on another protocol which protocols this home speaks and, when it is the older one, a version it
+    // would serve, so it can update itself. Best effort: the refusal stands whether or not this reaches it.
+    if (parsed.reason.type === "protocol-mismatch")
+      yield* toWorker
+        .encode({
+          type: "hello-refused",
+          reason: "protocol-mismatch",
+          minProtocol: PROTOCOL,
+          maxProtocol: PROTOCOL,
+          ...(parsed.reason.worker < parsed.reason.server ? { recommendedVersion: WORKER_VERSION } : {}),
+        })
+        .pipe(
+          Effect.flatMap((bytes) => Frames.write(carrier, accepted.ciphers.send, bytes)),
+          Effect.timeout(DEADLINE),
+          Effect.ignore,
+        )
     return yield* new Refused()
   }
   return yield* open(carrier, { ...accepted, hello: parsed.hello }, options)

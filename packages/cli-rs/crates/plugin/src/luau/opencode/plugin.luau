@@ -2956,6 +2956,7 @@ export type MachineStatus = ({
     type: "online",
     os: string,
     arch: string,
+    version: string?,
     connection: MachineTransport?,
 } | {
     type: "incompatible",
