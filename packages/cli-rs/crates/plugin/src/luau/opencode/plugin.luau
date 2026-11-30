@@ -2973,6 +2973,18 @@ export type MachineTransport = ({
     }?,
 })
 
+export type MachineUpdateMode = ("drain" | "force")
+
+export type MachineUpdateResult = {
+    machine: string,
+    version: string,
+    state: MachineUpdateState,
+    runningProcesses: number?,
+    activeForwards: number?,
+}
+
+export type MachineUpdateState = ("downloading" | "draining" | "restarting" | "up-to-date")
+
 export type McpLocalConfigEncoded = {
     type: "local",
     command: { string },
@@ -5344,6 +5356,11 @@ export type Client = {
             remove: (input: {
                 name: string,
             }) -> (nil, string?),
+            update: (input: {
+                name: string,
+                version: string?,
+                mode: MachineUpdateMode?,
+            }) -> (MachineUpdateResult?, string?),
         },
         mcp: {
             add: (input: {

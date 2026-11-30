@@ -74,6 +74,37 @@ export const AddPayload = Schema.Struct({
 }).annotate({ identifier: "Machine.AddPayload" })
 export type AddPayload = typeof AddPayload.Type
 
+/** How an update waits for work in progress: `drain` lets it finish and refuses new work; `force` stops it. */
+export const UpdateMode = Schema.Literals(["drain", "force"]).annotate({ identifier: "Machine.UpdateMode" })
+export type UpdateMode = typeof UpdateMode.Type
+
+export const UpdatePayload = Schema.Struct({
+  /** The worker version to run, `major.minor.patch`. The version this server recommends when absent. */
+  version: Schema.optionalKey(Schema.String),
+  /** `drain` when absent. */
+  mode: Schema.optionalKey(UpdateMode),
+}).annotate({ identifier: "Machine.UpdatePayload" })
+export type UpdatePayload = typeof UpdatePayload.Type
+
+/**
+ * Where an update is: fetching and verifying the new version, staged and waiting for work in progress, exiting so the
+ * supervisor starts the new version, or already on that version.
+ */
+export const UpdateState = Schema.Literals(["downloading", "draining", "restarting", "up-to-date"]).annotate({
+  identifier: "Machine.UpdateState",
+})
+export type UpdateState = typeof UpdateState.Type
+
+/** The worker's first answer to an update, and the work in progress a draining update waits for. */
+export const UpdateResult = Schema.Struct({
+  machine: Schema.String,
+  version: Schema.String,
+  state: UpdateState,
+  runningProcesses: Schema.optionalKey(Schema.Int),
+  activeForwards: Schema.optionalKey(Schema.Int),
+}).annotate({ identifier: "Machine.UpdateResult" })
+export type UpdateResult = typeof UpdateResult.Type
+
 export const Invite = Schema.Struct({
   name: Schema.String,
   join: Schema.String,

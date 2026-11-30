@@ -2612,6 +2612,22 @@ export type ExperimentalMachineRemoveOperation<E = never> = (
   input: ExperimentalMachineRemoveInput,
 ) => Effect.Effect<ExperimentalMachineRemoveOutput, E>
 
+export type ExperimentalMachineUpdateInput = {
+  readonly name: string
+  readonly version?: string
+  readonly mode?: "drain" | "force"
+}
+export type ExperimentalMachineUpdateOutput = {
+  readonly machine: string
+  readonly version: string
+  readonly state: "downloading" | "draining" | "restarting" | "up-to-date"
+  readonly runningProcesses?: number
+  readonly activeForwards?: number
+}
+export type ExperimentalMachineUpdateOperation<E = never> = (
+  input: ExperimentalMachineUpdateInput,
+) => Effect.Effect<ExperimentalMachineUpdateOutput, E>
+
 export type ExperimentalPushGetOutput = Push.Info
 export type ExperimentalPushGetOperation<E = never> = () => Effect.Effect<ExperimentalPushGetOutput, E>
 
@@ -2780,6 +2796,7 @@ export interface ExperimentalApi<E = never> {
     readonly list: ExperimentalMachineListOperation<E>
     readonly add: ExperimentalMachineAddOperation<E>
     readonly remove: ExperimentalMachineRemoveOperation<E>
+    readonly update: ExperimentalMachineUpdateOperation<E>
   }
   readonly push: {
     readonly get: ExperimentalPushGetOperation<E>

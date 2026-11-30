@@ -1799,6 +1799,20 @@ pub fn experimental_machine_remove(input: &ExperimentalMachineRemoveInput) -> Ca
     call
 }
 
+/// `POST /api/experimental/machine/:name/update` (`machine.update`)
+pub fn experimental_machine_update(input: &ExperimentalMachineUpdateInput) -> Call<ExperimentalMachineUpdateOutput> {
+    let mut call = Call::new("POST", String::new(), Reply::Data, 200, &[400, 401, 403, 404, 409, 503]);
+    call.path = format!("/api/experimental/machine/{}/update", call.param(&input.name));
+    call.object();
+    if let Some(value) = &input.version {
+        call.field("version", value);
+    }
+    if let Some(value) = &input.mode {
+        call.field("mode", value);
+    }
+    call
+}
+
 /// `GET /api/experimental/push` (`push.get`)
 pub fn experimental_push_get() -> Call<ExperimentalPushGetOutput> {
     Call::new("GET", "/api/experimental/push".to_owned(), Reply::Data, 200, &[400, 401])
@@ -3162,6 +3176,14 @@ pub fn probe(name: &str, input: &serde_json::Value) -> Option<Result<Call<serde_
         })()),
         "experimental.machine.remove" => Some((|| {
             Ok(experimental_machine_remove(&ExperimentalMachineRemoveInput { name: field(input, "name")? }).cast())
+        })()),
+        "experimental.machine.update" => Some((|| {
+            Ok(experimental_machine_update(&ExperimentalMachineUpdateInput {
+                name: field(input, "name")?,
+                version: field(input, "version")?,
+                mode: field(input, "mode")?,
+            })
+            .cast())
         })()),
         "experimental.push.get" => Some((|| Ok(experimental_push_get().cast()))()),
         "experimental.push.device.register" => Some((|| {
