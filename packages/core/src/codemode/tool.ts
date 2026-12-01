@@ -31,6 +31,7 @@ import { CodeModeCatalog } from "./catalog.js"
 import { CodeModeDiffs } from "./diffs.js"
 import { CodeModeExecution } from "./execution.js"
 import { CodeModeFetch } from "./fetch.js"
+import { CodeModeInputBlocks } from "./input-blocks.js"
 import { CodeModePath } from "./path.js"
 
 const ExecuteFile = Schema.Struct({
@@ -154,6 +155,12 @@ const description = (full: boolean) =>
     ...(full
       ? [
           "Scripts still running after their timeout move to the background and keep running. Background scripts return a job ID immediately, and you will be notified when they complete; do not poll for them.",
+          // Only here, where the runtime has the tools that take long text: write, edit and shell.
+          "Any text of more than one line that a call takes (a file body, a patch, replacement text, a multi-line command or script) goes in an input block, and the program reads it as the string `inputs.<name>`, with no escaping. A body is the exact text between its opener line and the first line that equals its tag: pick a tag no body line uses. `tools.shell` takes such text as `stdin`:",
+          "// @input: note <<'EOF'",
+          '`${name}` said "it\'s done" in C:\\temp',
+          "EOF",
+          'await tools.write({ path: "note.md", content: inputs.note })',
         ]
       : []),
   ].join("\n")
@@ -222,50 +229,63 @@ export const create = (
         // The files the program changes, shown under the call as it runs and when it ends in the foreground. A failed
         // or stopped one keeps them too, since they really changed.
         const diffs = CodeModeDiffs.make(record(() => {}))
-        const result = yield* runtime(inventory)
-          .execute(code, undefined, {
-            extensions: runExtensions(services !== undefined, agents !== undefined),
-          })
-          .pipe(
-            Effect.provideService(Run, {
-              executeTool: (name, tool, input) =>
-                Effect.gen(function* () {
-                  const index = yield* Ref.getAndUpdate(callIndex, (index) => index + 1)
-                  // Its own ID, so plugin hooks and traces can tell the program's calls apart. It has no row, so
-                  // until the program ends its permission requests show on this call's.
-                  const id = CallID.make(`call_${Identifier.ascending()}`)
-                  yield* permission.nested(id, context.id).pipe(Scope.provide(scope))
-                  // The program sees the same failure text the model gets for a direct call.
-                  const call = executeTool(name, tool, input, {
-                    ...context,
-                    id,
-                    codemode: true,
-                    // Progress replaces the execute call's own, so an inner tool's updates would hide the call rows.
-                    progress: () => Effect.void,
-                    // A stop is the execute call's to handle: a nested call never fails it with its own error.
-                    cancel: undefined,
-                  }).pipe(
-                    Effect.provideService(Parent, context.id),
-                    Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
-                  )
-                  // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
-                  const executed = yield* CodeModeDiffs.around(diffs, name, input, call)
-                  const content = resultContent(executed)
-                  const outputFileParts = outputFiles(content)
-                  if (outputFileParts.length > 0)
-                    yield* Ref.update(files, (items) => [...items, { index, files: outputFileParts }])
-                  return resultValue(executed)
-                }),
-              hooks: progressHooks(record),
-            }),
-            // A failed or interrupted call keeps its last progress, so send pending rows before it settles.
-            Effect.onError(() =>
-              lock.withPermit(Ref.get(trailing).pipe(Effect.flatMap((pending) => (pending ? publish : Effect.void)))),
-            ),
-            // Readers outlive the fetch call that returned them, up to the end of this program's scope.
-            Effect.provide(yield* executionServices(context, permission, services, api, agents)),
-            Effect.provideService(CodeModeDiffs.Service, diffs),
-          )
+        const blocks = CodeModeInputBlocks.parse(code)
+        const result = yield* (
+          blocks.ok
+            ? runtime(inventory).execute(
+                blocks.code,
+                Object.keys(blocks.inputs).length > 0 ? { inputs: blocks.inputs } : undefined,
+                { extensions: runExtensions(services !== undefined, agents !== undefined) },
+              )
+            : Effect.succeed<CodeMode.Result>({
+                ok: false,
+                error: {
+                  kind: "ParseError",
+                  message: `SyntaxError: ${blocks.message} (line ${blocks.line}, col 1)`,
+                  location: { line: blocks.line, column: 1 },
+                },
+                toolCalls: [],
+              })
+        ).pipe(
+          Effect.provideService(Run, {
+            executeTool: (name, tool, input) =>
+              Effect.gen(function* () {
+                const index = yield* Ref.getAndUpdate(callIndex, (index) => index + 1)
+                // Its own ID, so plugin hooks and traces can tell the program's calls apart. It has no row, so
+                // until the program ends its permission requests show on this call's.
+                const id = CallID.make(`call_${Identifier.ascending()}`)
+                yield* permission.nested(id, context.id).pipe(Scope.provide(scope))
+                // The program sees the same failure text the model gets for a direct call.
+                const call = executeTool(name, tool, input, {
+                  ...context,
+                  id,
+                  codemode: true,
+                  // Progress replaces the execute call's own, so an inner tool's updates would hide the call rows.
+                  progress: () => Effect.void,
+                  // A stop is the execute call's to handle: a nested call never fails it with its own error.
+                  cancel: undefined,
+                }).pipe(
+                  Effect.provideService(Parent, context.id),
+                  Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
+                )
+                // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
+                const executed = yield* CodeModeDiffs.around(diffs, name, input, call)
+                const content = resultContent(executed)
+                const outputFileParts = outputFiles(content)
+                if (outputFileParts.length > 0)
+                  yield* Ref.update(files, (items) => [...items, { index, files: outputFileParts }])
+                return resultValue(executed)
+              }),
+            hooks: progressHooks(record),
+          }),
+          // A failed or interrupted call keeps its last progress, so send pending rows before it settles.
+          Effect.onError(() =>
+            lock.withPermit(Ref.get(trailing).pipe(Effect.flatMap((pending) => (pending ? publish : Effect.void)))),
+          ),
+          // Readers outlive the fetch call that returned them, up to the end of this program's scope.
+          Effect.provide(yield* executionServices(context, permission, services, api, agents)),
+          Effect.provideService(CodeModeDiffs.Service, diffs),
+        )
         const toolCalls = calls.slice()
         const collected = (yield* Ref.get(files))
           .toSorted((left, right) => left.index - right.index)

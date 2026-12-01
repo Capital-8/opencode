@@ -129,4 +129,64 @@ describe("CodeMode", () => {
       expect(direct).not.toContain("$ref")
     }).pipe(Effect.scoped, Effect.provide(toolNode)),
   )
+
+  it.effect("binds input blocks as raw strings and keeps the program's line numbers", () =>
+    Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      yield* tools.transform((editor) => {
+        editor.add({
+          name: "echo",
+          description: "Echo text",
+          input: Schema.Struct({ text: Schema.String }),
+          output: Schema.String,
+          execute: ({ text }) => Effect.succeed({ output: text }),
+        })
+      })
+      const snapshot = yield* tools.snapshot()
+      const run = (code: string) =>
+        snapshot
+          .execute({
+            sessionID: Session.ID.make("ses_codemode_inputs"),
+            agent: Agent.ID.make("build"),
+            messageID: SessionMessage.ID.create(),
+            call: { type: "tool-call", id: "call-execute", name: "execute", input: { code } },
+          })
+          .pipe(
+            Effect.map((result) =>
+              typeof result.content === "string"
+                ? result.content
+                : result.content?.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+            ),
+          )
+      const body = ['`${name}` said "it\'s done" in C:\\temp \\${HOME}', "  cat <<EOF", "  x", "  EOF"].join("\n")
+
+      expect(
+        yield* run(
+          [
+            "// @input: note <<'END'",
+            body,
+            "END",
+            '  // @input: crlf <<"CR"\r',
+            "a\r",
+            "CR\r",
+            "// @input: bare << BARE",
+            "BARE",
+            "return { note: await tools.echo({ text: inputs.note }), crlf: inputs.crlf, bare: inputs.bare }",
+          ].join("\n"),
+        ),
+      ).toBe(JSON.stringify({ note: body, crlf: "a\r", bare: "" }))
+      expect(yield* run(["// @input: note <<'EOF'", "a", "b", "EOF", "const x = ;"].join("\n"))).toContain(
+        "(line 5, col",
+      )
+      expect(yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "EOF", "return 1"].join("\n"))).toBe(
+        "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
+      )
+      expect(yield* run(["return 1", "// @input: note <<'EOF'", "a"].join("\n"))).toBe(
+        'SyntaxError: input block "note" has no closing EOF line (line 2, col 1)',
+      )
+      expect(
+        yield* run(["// @input: a <<'X'", "1", "X", "// @input: a <<'Y'", "2", "Y", "return inputs.a"].join("\n")),
+      ).toBe('SyntaxError: duplicate input block name "a" (line 4, col 1)')
+    }).pipe(Effect.scoped, Effect.provide(toolNode)),
+  )
 })

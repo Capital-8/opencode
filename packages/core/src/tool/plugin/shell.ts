@@ -75,6 +75,9 @@ export const Input = Schema.Struct({
 const CodeModeInput = Schema.Struct({
   ...Struct.omit(Input.fields, ["background"]),
   timeout: timeoutInput(CODE_MODE_TIMEOUT_MS),
+  stdin: Schema.optionalKey(Schema.String).annotate({
+    description: "Text passed to the command's standard input, e.g. a script for `python3 -`, as `inputs.<name>`.",
+  }),
 })
 
 const StructuredOutput = Schema.Struct({
@@ -474,6 +477,7 @@ export const Plugin = {
                     {
                       command: input.command,
                       cwd,
+                      ...("stdin" in input && input.stdin !== undefined ? { stdin: input.stdin } : {}),
                       // The environment a command runs in is settled from the requested working directory, before
                       // hooks run. A hook may move the directory; today that cannot change the environment.
                       environment: target.environment,

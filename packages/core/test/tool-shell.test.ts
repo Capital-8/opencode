@@ -1028,6 +1028,51 @@ describe("ShellTool", () => {
     }),
   )
 
+  codeModeIt.live("writes stdin to a Code Mode shell's command, in a script and in an automation", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, (registry) =>
+        Effect.gen(function* () {
+          const command = isWindows ? "[Console]::Out.Write([Console]::In.ReadToEnd())" : "cat"
+          const text = ['echo "$HOME" `date` ${x} C:\\temp', "EOF", "  last"].join("\n")
+          const result = yield* executeTool(registry, {
+            sessionID,
+            ...toolIdentity,
+            call: {
+              type: "tool-call",
+              id: "call-stdin-shell",
+              name: "execute",
+              input: {
+                code: [
+                  "// @input: text <<'END'",
+                  text,
+                  "END",
+                  `return (await tools.shell({ command: ${JSON.stringify(command)}, stdin: inputs.text })).output`,
+                ].join("\n"),
+              },
+            },
+          })
+          expect(result.status).toBe("completed")
+          expect(result.output.output).toBe(text)
+          const automation = yield* registry.check({
+            code: `return (await tools.shell(${JSON.stringify({ command, stdin: text })})).output`,
+            tools: ["shell"],
+            bindings: {},
+            policy: Permission.Policy.fromRules([{ action: "*", resource: "*", effect: "allow" }]),
+            limits: { timeoutMs: 30_000, maxOutputBytes: 32 * 1024 },
+            context: {
+              sessionID,
+              ...toolIdentity,
+              progress: () => Effect.void,
+              automation: { id: Automation.ID.make("aut_shell_stdin") },
+            },
+          })
+          expect(automation).toMatchObject({ ok: true, value: text })
+        }),
+      )
+    }),
+  )
+
   productionIt.live(
     "registers and returns real successful output from the active Location",
     () =>
@@ -2483,6 +2528,23 @@ describe("ShellTool stopped", () => {
         }),
       }
     })
+
+  fakeDaemonIt.live("spawns a command with stdin from the server, since the daemon gives its commands none", () =>
+    withTempDir((tmp) => {
+      reset()
+      return withSession(tmp.path, () =>
+        Effect.gen(function* () {
+          const shell = yield* Shell.Service
+          const info = yield* shell.create({
+            command: isWindows ? "[Console]::Out.Write([Console]::In.ReadToEnd())" : "cat",
+            stdin: "from stdin",
+          })
+          expect(ShellResult.output(yield* shell.result(info)).output).toBe("from stdin")
+          expect(fake?.ops).not.toContain("create_pipe")
+        }),
+      )
+    }),
+  )
 
   fakeDaemonIt.live("stops a command the user stopped while it was being created", () =>
     withTempDir((tmp) => {

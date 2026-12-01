@@ -73,6 +73,8 @@ type CreateInput = Shell.CreateInput & {
   waited?: boolean
   // Where the working directory lives, and so where the command runs. The Location's own environment when unset.
   environment?: Environment.Interface
+  // Text written to the command's standard input, which is otherwise empty.
+  stdin?: string
 }
 
 // What a server needs to take a daemon-run command back after a restart, kept in the daemon's metadata.
@@ -122,6 +124,7 @@ type RunCreateInput = {
   readonly toolCall: ToolCall | undefined
   readonly waited: boolean
   readonly outputPath: string
+  readonly stdin?: string
 }
 
 /**
@@ -875,9 +878,11 @@ const layer = () =>
           toolCall: input.toolCall,
           waited: input.waited === true,
           outputPath: storagePath,
+          ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         }
 
-        if (daemonRuns && target.local) {
+        // The daemon gives its commands no standard input, so a command with stdin is spawned here.
+        if (daemonRuns && target.local && input.stdin === undefined) {
           return yield* daemonRuns.create(baseInput).pipe(
             Effect.catchTags({
               "PersistentPty.UnavailableError": (error) =>
@@ -955,7 +960,7 @@ const spawnProcess = Effect.fnUntraced(function* (
                   // Local invocations already include the base host/session env (with hook removals applied);
                   // remote environments carry only overlay variables and extend the target's own env.
                   extendEnv: !input.target.local,
-                  stdin: "ignore",
+                  stdin: input.stdin === undefined ? "ignore" : Stream.make(new TextEncoder().encode(input.stdin)),
                   detached: process.platform !== "win32",
                   forceKillAfter: STOP_GRACE,
                 }),
