@@ -265,26 +265,27 @@ const locations = makeGlobalNode({
   ),
   deps: [App.node, Bus.node, SessionStore.node, PermissionSaved.node, Project.node],
 })
-const it = testEffect(
-  AppNodeBuilder.build(
-    LayerNode.group([
-      Database.node,
-      Bus.node,
-      SessionProjector.node,
-      SessionStore.node,
-      SessionInbox.node,
-      Session.node,
-      Automation.node,
-      Instance.node,
-      LocationServiceMap.node,
-    ]),
-    [
-      Bus.node.replace(Bus.configured({ persist: true })),
-      SessionExecution.node.replace(execution),
-      LocationServiceMap.node.replace(locations),
-    ],
-  ),
+const automationLayer = AppNodeBuilder.build(
+  LayerNode.group([
+    Database.node,
+    Bus.node,
+    SessionProjector.node,
+    SessionStore.node,
+    SessionInbox.node,
+    Session.node,
+    Automation.node,
+    Instance.node,
+    LocationServiceMap.node,
+  ]),
+  [
+    Bus.node.replace(Bus.configured({ persist: true })),
+    SessionExecution.node.replace(execution),
+    LocationServiceMap.node.replace(locations),
+  ],
 )
+const it = testEffect(automationLayer)
+// Input blocks are a full Code Mode feature.
+const fullIt = testEffect(automationLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "full_codemode"))))
 
 /** The server's own environment, which the location layers here do not build. */
 const localEnvironment = Layer.succeed(
@@ -1455,14 +1456,7 @@ describe("Automation", () => {
           sessionID,
           name: "quiet",
           trigger: every("1 minute"),
-          action: code(
-            [
-              "// @input: note <<'EOF'",
-              "a `b` ${c}",
-              "EOF",
-              "if (state === null) return { state: { seen: input.runs, note: inputs.note } }",
-            ].join("\n"),
-          ),
+          action: code(`if (state === null) return { state: { seen: input.runs } }`),
         })
         for (const _ of [1, 2, 3]) {
           yield* TestClock.adjust("1 minute")
@@ -1471,9 +1465,33 @@ describe("Automation", () => {
         expect(yield* automations.get(automation.id)).toMatchObject({
           status: "active",
           runCount: 3,
-          state: { seen: 0, note: "a `b` ${c}" },
+          state: { seen: 0 },
           lastOutput: undefined,
         })
+      }),
+    )
+
+    fullIt.effect("reads leading input blocks with full Code Mode, and rejects broken ones at creation", () =>
+      Effect.gen(function* () {
+        const automations = yield* setup()
+        const bad = (text: string) =>
+          Effect.flip(automations.create({ sessionID, name: "bad", trigger: every("1 minute"), action: code(text) }))
+        expect(yield* bad("// @input: x <<'EOF'\nunterminated")).toMatchObject({
+          reason: 'SyntaxError: input block "x" has no closing EOF line (line 1, col 1)',
+        })
+        expect(yield* bad("// @input: x <<'EOF'\ncat <<EOF\nEOF\necho done\nEOF\nreturn")).toMatchObject({
+          reason:
+            "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
+        })
+        const automation = yield* automations.create({
+          sessionID,
+          name: "note",
+          trigger: every("1 minute"),
+          action: code(["// @input: note <<'EOF'", "a `b` ${c}", "EOF", "return { state: inputs.note }"].join("\n")),
+        })
+        yield* TestClock.adjust("1 minute")
+        yield* automations.tick
+        expect(yield* automations.get(automation.id)).toMatchObject({ lastOutcome: "fired", state: "a `b` ${c}" })
       }),
     )
 
@@ -2055,13 +2073,6 @@ describe("Automation", () => {
           Effect.flip(automations.create({ sessionID, name: "bad", trigger: every("1 minute"), action: code(text) }))
 
         expect(yield* bad("const x = {")).toMatchObject({ _tag: "Automation.InvalidError" })
-        expect(yield* bad("// @input: x <<'EOF'\nunterminated")).toMatchObject({
-          reason: 'SyntaxError: input block "x" has no closing EOF line (line 1, col 1)',
-        })
-        expect(yield* bad("// @input: x <<'EOF'\ncat <<EOF\nEOF\necho done\nEOF\nreturn")).toMatchObject({
-          reason:
-            "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
-        })
         expect(yield* bad("return await tools.slack[name]({})")).toMatchObject({ _tag: "Automation.InvalidError" })
         expect(yield* bad("return await tools.slack.missing({})")).toMatchObject({
           reason: "Unknown Code Mode tool: slack.missing",

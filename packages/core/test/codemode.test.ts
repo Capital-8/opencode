@@ -3,16 +3,18 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Location } from "@opencode/core/location"
 import { AbsolutePath } from "@opencode/core/schema"
 import { Tool } from "@opencode/core/tool"
+import { Flag } from "@opencode/core/flag"
 import { Agent } from "@opencode/core/agent"
 import { Session } from "@opencode/core/session"
 import { SessionMessage } from "@opencode/core/session/message"
-import { Effect, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import type { Info } from "@opencode/schema/tool"
 import { it } from "./lib/effect"
 
 const toolNode = AppNodeBuilder.build(Tool.node, [
   Location.node.replace(Location.boundNode({ directory: AbsolutePath.make("/project") })),
 ])
+const fullToolNode = toolNode.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "full_codemode")))
 
 describe("CodeMode", () => {
   it.effect("owns registrations, execute, and catalog materialization", () =>
@@ -142,8 +144,9 @@ describe("CodeMode", () => {
           execute: ({ text }) => Effect.succeed({ output: text }),
         })
       })
-      const snapshot = yield* tools.snapshot()
-      const run = (code: string) =>
+      // Input blocks are a full Code Mode feature, which needs the session's services; the program here uses none.
+      const full = yield* tools.snapshot(undefined, { services: Context.empty() as never })
+      const run = (code: string, snapshot = full) =>
         snapshot
           .execute({
             sessionID: Session.ID.make("ses_codemode_inputs"),
@@ -159,26 +162,24 @@ describe("CodeMode", () => {
             ),
           )
       const body = ['`${name}` said "it\'s done" in C:\\temp \\${HOME}', "  cat <<EOF", "  x", "  EOF"].join("\n")
-
       // Blocks lead the program, with blank lines allowed between them.
-      expect(
-        yield* run(
-          [
-            "",
-            "// @input: note <<'END'",
-            body,
-            "END",
-            "",
-            "// @input: crlf <<'CR'\r",
-            "a\r",
-            "b\r",
-            "CR\r",
-            "// @input: empty <<'X'",
-            "X",
-            "return { note: await tools.echo({ text: inputs.note }), crlf: inputs.crlf, empty: inputs.empty }",
-          ].join("\n"),
-        ),
-      ).toBe(JSON.stringify({ note: body, crlf: "a\r\nb", empty: "" }))
+      const program = [
+        "",
+        "// @input: note <<'END'",
+        body,
+        "END",
+        "",
+        "// @input: crlf <<'CR'\r",
+        "a\r",
+        "b\r",
+        "CR\r",
+        "// @input: empty <<'X'",
+        "X",
+        "return { note: await tools.echo({ text: inputs.note }), crlf: inputs.crlf, empty: inputs.empty }",
+      ].join("\n")
+      expect(yield* run(program)).toBe(JSON.stringify({ note: body, crlf: "a\r\nb", empty: "" }))
+      // Without full Code Mode, the code reaches the runtime as written.
+      expect(yield* run(program, yield* tools.snapshot())).toContain("SyntaxError: Unexpected token")
       expect(yield* run(["// @input: note <<'EOF'", "a", "b", "EOF", "const x = ;"].join("\n"))).toContain(
         "(line 5, col",
       )
@@ -225,6 +226,6 @@ describe("CodeMode", () => {
           ["// @input: __proto__ <<'X'", "1", "X", "// @input: __proto__ <<'Y'", "2", "Y", "return 1"].join("\n"),
         ),
       ).toBe('SyntaxError: duplicate input block name "__proto__" (line 4, col 1)')
-    }).pipe(Effect.scoped, Effect.provide(toolNode)),
+    }).pipe(Effect.scoped, Effect.provide(fullToolNode)),
   )
 })

@@ -197,8 +197,9 @@ export const create = (
     output: ExecuteOutput,
     execute: ({ code }, context) =>
       Effect.gen(function* () {
-        const blocks = CodeModeInputBlocks.parse(code)
-        if (!blocks.ok) {
+        // Input blocks are a full Code Mode feature: without it, the code runs as written.
+        const blocks = services === undefined ? undefined : CodeModeInputBlocks.parse(code)
+        if (blocks?.ok === false) {
           const output = formatResult({ ok: false, error: blocks.error, toolCalls: [] }, [])
           return {
             output: { output, toolCalls: [], files: [], error: true as const },
@@ -240,13 +241,9 @@ export const create = (
         // or stopped one keeps them too, since they really changed.
         const diffs = CodeModeDiffs.make(record(() => {}))
         const executed = yield* runtime(inventory)
-          .execute(
-            blocks.code,
-            { inputs: blocks.inputs },
-            {
-              extensions: runExtensions(services !== undefined, agents !== undefined),
-            },
-          )
+          .execute(blocks?.code ?? code, blocks && { inputs: blocks.inputs }, {
+            extensions: runExtensions(services !== undefined, agents !== undefined),
+          })
           .pipe(
             Effect.provideService(Run, {
               executeTool: (name, tool, input) =>
@@ -287,9 +284,10 @@ export const create = (
             Effect.provide(yield* executionServices(context, permission, services, api, agents)),
             Effect.provideService(CodeModeDiffs.Service, diffs),
           )
-        const result = executed.ok
-          ? executed
-          : { ...executed, error: CodeModeInputBlocks.explain(blocks, executed.error) }
+        const result =
+          executed.ok || !blocks
+            ? executed
+            : { ...executed, error: CodeModeInputBlocks.explain(blocks, executed.error) }
         const toolCalls = calls.slice()
         const collected = (yield* Ref.get(files))
           .toSorted((left, right) => left.index - right.index)
@@ -447,19 +445,17 @@ export const check = (
   },
   executeTool: (name: string, tool: Info, input: unknown) => Effect.Effect<Result, Error>,
 ) => {
-  const blocks = CodeModeInputBlocks.parse(input.code)
-  if (!blocks.ok) return Effect.succeed<CodeMode.Result>({ ok: false, error: blocks.error, toolCalls: [] })
+  const blocks = input.services === undefined ? undefined : CodeModeInputBlocks.parse(input.code)
+  if (blocks?.ok === false) return Effect.succeed<CodeMode.Result>({ ok: false, error: blocks.error, toolCalls: [] })
   return CodeMode.make({
     tools: inventoryTools(inventory),
     extensions,
     hooks: runHooks,
     limits: input.limits,
   })
-    .execute(
-      blocks.code,
-      { ...input.bindings, inputs: blocks.inputs },
-      { extensions: runExtensions(input.services !== undefined, false) },
-    )
+    .execute(blocks?.code ?? input.code, blocks ? { ...input.bindings, inputs: blocks.inputs } : input.bindings, {
+      extensions: runExtensions(input.services !== undefined, false),
+    })
     .pipe(
       Effect.provideService(Run, {
         executeTool: (name, tool, input) => executeTool(name, tool, input).pipe(Effect.map(resultValue)),
@@ -471,7 +467,7 @@ export const check = (
         ),
       Effect.map(
         (result): CodeMode.Result =>
-          result.ok ? result : { ...result, error: CodeModeInputBlocks.explain(blocks, result.error) },
+          result.ok || !blocks ? result : { ...result, error: CodeModeInputBlocks.explain(blocks, result.error) },
       ),
       Effect.scoped,
     )

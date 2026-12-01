@@ -13,6 +13,7 @@ import { filesystem } from "@opencode/util/effect/app-node-platform"
 import { Database } from "@opencode/core/database/database"
 import { Bus } from "@opencode/core/bus"
 import { CodeModeCatalog } from "@opencode/core/codemode/catalog"
+import { CodeModeTool } from "@opencode/core/codemode/tool"
 import { Config } from "@opencode/core/config"
 import { Environment } from "@opencode/core/environment/index"
 import { FSUtil } from "@opencode/util/fs-util"
@@ -1042,17 +1043,24 @@ describe("ShellTool", () => {
             "END",
             "return (await tools.shell({ command: inputs.cmd })).output",
           ].join("\n")
-          const result = yield* executeTool(registry, {
-            sessionID,
-            ...toolIdentity,
-            call: { type: "tool-call", id: "call-block-shell", name: "execute", input: { code: script } },
-          })
+          // Input blocks are a full Code Mode feature, which needs the session's services.
+          const services = yield* CodeModeTool.services
+          const result = yield* executeTool(
+            registry,
+            {
+              sessionID,
+              ...toolIdentity,
+              call: { type: "tool-call", id: "call-block-shell", name: "execute", input: { code: script } },
+            },
+            { services },
+          )
           expect(result.status).toBe("completed")
           expect(result.output.output.trimEnd()).toBe(text)
           const automation = yield* registry.check({
             code: script,
             tools: ["shell"],
             bindings: {},
+            services,
             policy: Permission.Policy.fromRules([{ action: "*", resource: "*", effect: "allow" }]),
             limits: { timeoutMs: 30_000, maxOutputBytes: 32 * 1024 },
             context: {
