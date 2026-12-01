@@ -160,24 +160,42 @@ describe("CodeMode", () => {
           )
       const body = ['`${name}` said "it\'s done" in C:\\temp \\${HOME}', "  cat <<EOF", "  x", "  EOF"].join("\n")
 
+      // Blocks lead the program, with blank lines allowed between them.
       expect(
         yield* run(
           [
+            "",
             "// @input: note <<'END'",
             body,
             "END",
-            '  // @input: crlf <<"CR"\r',
+            "",
+            "// @input: crlf <<'CR'\r",
             "a\r",
             "b\r",
             "CR\r",
-            "// @input: bare << BARE",
-            "BARE",
-            "return { note: await tools.echo({ text: inputs.note }), crlf: inputs.crlf, bare: inputs.bare }",
+            "// @input: empty <<'X'",
+            "X",
+            "return { note: await tools.echo({ text: inputs.note }), crlf: inputs.crlf, empty: inputs.empty }",
           ].join("\n"),
         ),
-      ).toBe(JSON.stringify({ note: body, crlf: "a\r\nb", bare: "" }))
+      ).toBe(JSON.stringify({ note: body, crlf: "a\r\nb", empty: "" }))
       expect(yield* run(["// @input: note <<'EOF'", "a", "b", "EOF", "const x = ;"].join("\n"))).toContain(
         "(line 5, col",
+      )
+      // Only a strict opener before the program starts a block; anything else is a plain comment.
+      expect(
+        yield* run(
+          [
+            '// @input: double <<"EOF"',
+            "// @input: bare <<EOF",
+            "  // @input: indented <<'EOF'",
+            "//@input: tight <<'EOF'",
+            "return Object.keys(inputs).length",
+          ].join("\n"),
+        ),
+      ).toBe("0")
+      expect(yield* run(["return typeof inputs.late", "// @input: late <<'EOF'", "late", "EOF"].join("\n"))).toBe(
+        "undefined",
       )
       // A program that fails to parse is explained by a later line equal to a block's tag: the block ended early.
       expect(
@@ -185,28 +203,17 @@ describe("CodeMode", () => {
       ).toBe(
         "SyntaxError: line 6 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 6, col 1)",
       )
-      // A program that parses never has a collision, and a line before a block's opener is never one.
+      // A program that parses never has a collision.
       expect(
         yield* run(["// @input: x <<'result'", "1", "result", "const result = inputs.x", "result"].join("\n")),
       ).toBe("1")
       expect(
         yield* run(
-          [
-            "const before = `cat <<EOF",
-            "EOF",
-            "`",
-            "// @input: x <<'EOF'",
-            "1",
-            "EOF",
-            "const after = `",
-            "EOF",
-            "  EOF`",
-            "return [before, inputs.x, after].join('|')",
-          ].join("\n"),
+          ["// @input: x <<'EOF'", "1", "EOF", "const after = `", "EOF", "`", "return inputs.x + after"].join("\n"),
         ),
-      ).toBe("cat <<EOF\nEOF\n|1|\nEOF\n  EOF")
-      expect(yield* run(["return 1", "// @input: note <<'EOF'", "a"].join("\n"))).toBe(
-        'SyntaxError: input block "note" has no closing EOF line (line 2, col 1)',
+      ).toBe("1\nEOF\n")
+      expect(yield* run(["// @input: note <<'EOF'", "a"].join("\n"))).toBe(
+        'SyntaxError: input block "note" has no closing EOF line (line 1, col 1)',
       )
       expect(
         yield* run(["// @input: a <<'X'", "1", "X", "// @input: a <<'Y'", "2", "Y", "return inputs.a"].join("\n")),

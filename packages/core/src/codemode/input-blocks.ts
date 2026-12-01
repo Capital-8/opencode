@@ -2,8 +2,7 @@ export * as CodeModeInputBlocks from "./input-blocks.js"
 
 import type { CodeMode } from "@opencode/codemode"
 
-const OPENER =
-  /^\s*\/\/\s*@input:\s*([A-Za-z_$][\w$]*)\s*<<\s*(?:'([A-Za-z_$][\w$]*)'|"([A-Za-z_$][\w$]*)"|([A-Za-z_$][\w$]*))\s*$/
+const OPENER = /^\/\/ @input: ([A-Za-z_$][\w$]*) <<'([A-Za-z_$][\w$]*)'$/
 
 export type Parsed =
   | {
@@ -16,9 +15,10 @@ export type Parsed =
   | { readonly ok: false; readonly error: CodeMode.Diagnostic }
 
 /**
- * Takes the `// @input: <name> <<'TAG'` ... `TAG` blocks out of a program. A body is the exact text between its opener
- * line and the first line that equals its tag. Each block becomes as many empty lines as it spans, so the program's
- * line numbers stay those of the source.
+ * Takes the `// @input: <name> <<'TAG'` ... `TAG` blocks that lead a program out of it. A body is the exact text between
+ * its opener line and the first line that equals its tag. Only blank lines and other blocks may come before a block: the
+ * first other line starts the program. Each block becomes as many empty lines as it spans, so the program's line numbers
+ * stay those of the source.
  */
 export function parse(source: string): Parsed {
   const lines = source.split("\n")
@@ -28,11 +28,15 @@ export function parse(source: string): Parsed {
   for (let index = 0; index < lines.length; index++) {
     const match = OPENER.exec(stripCR(lines[index]))
     if (!match) {
-      program.push(lines[index])
-      continue
+      if (lines[index].trim() === "") {
+        program.push(lines[index])
+        continue
+      }
+      program.push(...lines.slice(index))
+      break
     }
     const name = match[1]
-    const tag = match[2] ?? match[3] ?? match[4]
+    const tag = match[2]
     if (inputs.has(name)) return { ok: false, error: diagnostic(index + 1, `duplicate input block name "${name}"`) }
     const close = lines.findIndex((line, at) => at > index && stripCR(line) === tag)
     if (close === -1)
@@ -56,12 +60,7 @@ export function parse(source: string): Parsed {
         : []
     })
     .at(0)
-  return {
-    ok: true,
-    code: program.join("\n"),
-    inputs: Object.fromEntries(inputs),
-    collision,
-  }
+  return { ok: true, code: program.join("\n"), inputs: Object.fromEntries(inputs), collision }
 }
 
 /** A program's parse failure, explained by an input block that ended early when there is one. */

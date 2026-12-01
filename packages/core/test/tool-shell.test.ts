@@ -1028,26 +1028,27 @@ describe("ShellTool", () => {
     }),
   )
 
-  codeModeIt.live("writes stdin to a Code Mode shell's command, in a script and in an automation", () =>
+  codeModeIt.live("runs a multi-line command from an input block exactly, in a script and in an automation", () =>
     withTempDir((tmp) => {
       reset()
       return withSession(tmp.path, (registry) =>
         Effect.gen(function* () {
-          const command = isWindows ? "[Console]::Out.Write([Console]::In.ReadToEnd())" : "cat"
           const text = ['echo "$HOME" `date` ${x} C:\\temp', "EOF", "  last"].join("\n")
+          // An inline program is a heredoc inside the block, under a block tag no body line uses.
+          const command = isWindows ? ["[Console]::Out.Write(@'", text, "'@)"] : ["cat <<'TXT'", text, "TXT"]
           const script = [
-            "// @input: text <<'END'",
-            text,
+            "// @input: cmd <<'END'",
+            ...command,
             "END",
-            `return (await tools.shell({ command: ${JSON.stringify(command)}, stdin: inputs.text })).output`,
+            "return (await tools.shell({ command: inputs.cmd })).output",
           ].join("\n")
           const result = yield* executeTool(registry, {
             sessionID,
             ...toolIdentity,
-            call: { type: "tool-call", id: "call-stdin-shell", name: "execute", input: { code: script } },
+            call: { type: "tool-call", id: "call-block-shell", name: "execute", input: { code: script } },
           })
           expect(result.status).toBe("completed")
-          expect(result.output.output).toBe(text)
+          expect(result.output.output.trimEnd()).toBe(text)
           const automation = yield* registry.check({
             code: script,
             tools: ["shell"],
@@ -1058,10 +1059,10 @@ describe("ShellTool", () => {
               sessionID,
               ...toolIdentity,
               progress: () => Effect.void,
-              automation: { id: Automation.ID.make("aut_shell_stdin") },
+              automation: { id: Automation.ID.make("aut_shell_block") },
             },
           })
-          expect(automation).toMatchObject({ ok: true, value: text })
+          expect(automation).toMatchObject({ ok: true, value: result.output.output })
         }),
       )
     }),
@@ -2522,23 +2523,6 @@ describe("ShellTool stopped", () => {
         }),
       }
     })
-
-  fakeDaemonIt.live("spawns a command with stdin from the server, since the daemon gives its commands none", () =>
-    withTempDir((tmp) => {
-      reset()
-      return withSession(tmp.path, () =>
-        Effect.gen(function* () {
-          const shell = yield* Shell.Service
-          const info = yield* shell.create({
-            command: isWindows ? "[Console]::Out.Write([Console]::In.ReadToEnd())" : "cat",
-            stdin: "from stdin",
-          })
-          expect(ShellResult.output(yield* shell.result(info)).output).toBe("from stdin")
-          expect(fake?.ops).not.toContain("create_pipe")
-        }),
-      )
-    }),
-  )
 
   fakeDaemonIt.live("stops a command the user stopped while it was being created", () =>
     withTempDir((tmp) => {

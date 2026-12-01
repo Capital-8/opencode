@@ -156,11 +156,12 @@ const description = (full: boolean) =>
       ? [
           "Scripts still running after their timeout move to the background and keep running. Background scripts return a job ID immediately, and you will be notified when they complete; do not poll for them.",
           // Only here, where the runtime has the tools that take long text: write, edit and shell.
-          "Any text of more than one line that a call takes (a file body, a patch, replacement text, a multi-line command or script) goes in an input block, and the program reads it as the string `inputs.<name>`, with no escaping. A body is the exact text between its opener line and the first line that equals its tag: pick a tag no body line uses. `tools.shell` takes such text as `stdin`:",
+          "Any text of more than one line that a call takes (a file body, a patch, replacement text, a multi-line command) goes in an input block before the program, and the program reads it as the string `inputs.<name>`. A body is the exact text between its opener line and the first line that equals its tag: pick a tag no body line uses, and leave an empty line before the tag line when the body must end in a newline.",
           "// @input: note <<'EOF'",
           '`${name}` said "it\'s done" in C:\\temp',
           "EOF",
           'await tools.write({ path: "note.md", content: inputs.note })',
+          "A command of more than one line is an input block that is the whole command: `tools.shell({ command: inputs.cmd })`; an inline program is a heredoc inside it (`python3 - <<'PY' … PY`), under a block tag no body line uses.",
         ]
       : []),
   ].join("\n")
