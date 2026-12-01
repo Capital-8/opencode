@@ -16,10 +16,9 @@ export type Parsed =
   | { readonly ok: false; readonly error: CodeMode.Diagnostic }
 
 /**
- * Takes the `// @input: <name> <<'TAG'` ... `TAG` blocks that lead a program out of it. A body is the exact text between
- * its opener line and the first line that equals its tag. Only blank lines and other blocks may come before a block: the
- * first other line starts the program. Each block becomes as many empty lines as it spans, so the program's line numbers
- * stay those of the source.
+ * Takes the `// @input: <name> <<'TAG'` ... `TAG` blocks out of a program. A body is the exact text between its opener
+ * line and the first line that equals its tag. Blocks may stand anywhere, though the description asks for them before the
+ * program. Each block becomes as many empty lines as it spans, so the program's line numbers stay those of the source.
  */
 export function parse(source: string): Parsed {
   const lines = source.split("\n")
@@ -29,12 +28,8 @@ export function parse(source: string): Parsed {
   for (let index = 0; index < lines.length; index++) {
     const match = OPENER.exec(stripCR(lines[index]))
     if (!match) {
-      if (lines[index].trim() === "") {
-        program.push(lines[index])
-        continue
-      }
-      program.push(...lines.slice(index))
-      break
+      program.push(lines[index])
+      continue
     }
     const name = match[1]
     const tag = match[2]

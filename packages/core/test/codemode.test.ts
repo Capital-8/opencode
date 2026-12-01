@@ -162,7 +162,7 @@ describe("CodeMode", () => {
             ),
           )
       const body = ['`${name}` said "it\'s done" in C:\\temp \\${HOME}', "  cat <<EOF", "  x", "  EOF"].join("\n")
-      // Blocks lead the program, with blank lines allowed between them.
+      // Blocks before the program, with blank lines between them, as the description asks.
       const program = [
         "",
         "// @input: note <<'END'",
@@ -183,7 +183,7 @@ describe("CodeMode", () => {
       expect(yield* run(["// @input: note <<'EOF'", "a", "b", "EOF", "const x = ;"].join("\n"))).toContain(
         "(line 5, col",
       )
-      // Only a strict opener before the program starts a block; anything else is a plain comment.
+      // Only a strict opener starts a block; anything else is a plain comment.
       expect(
         yield* run(
           [
@@ -195,9 +195,12 @@ describe("CodeMode", () => {
           ].join("\n"),
         ),
       ).toBe("undefined")
-      expect(yield* run(["return typeof inputs", "// @input: late <<'EOF'", "late", "EOF"].join("\n"))).toBe(
-        "undefined",
-      )
+      // A block after program code is still a block.
+      expect(
+        yield* run(
+          ["const before = 1", "// @input: late <<'EOF'", "late `x` ${y}", "EOF", "return inputs.late"].join("\n"),
+        ),
+      ).toBe("late `x` ${y}")
       // A program that fails to parse keeps its error, with a hint when a line equals a block's tag.
       expect(
         yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "echo done", "EOF", "return 1"].join("\n")),
