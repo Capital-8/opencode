@@ -1455,7 +1455,14 @@ describe("Automation", () => {
           sessionID,
           name: "quiet",
           trigger: every("1 minute"),
-          action: code(`if (state === null) return { state: { seen: input.runs } }`),
+          action: code(
+            [
+              "// @input: note <<'EOF'",
+              "a `b` ${c}",
+              "EOF",
+              "if (state === null) return { state: { seen: input.runs, note: inputs.note } }",
+            ].join("\n"),
+          ),
         })
         for (const _ of [1, 2, 3]) {
           yield* TestClock.adjust("1 minute")
@@ -1464,7 +1471,7 @@ describe("Automation", () => {
         expect(yield* automations.get(automation.id)).toMatchObject({
           status: "active",
           runCount: 3,
-          state: { seen: 0 },
+          state: { seen: 0, note: "a `b` ${c}" },
           lastOutput: undefined,
         })
       }),
@@ -2048,6 +2055,13 @@ describe("Automation", () => {
           Effect.flip(automations.create({ sessionID, name: "bad", trigger: every("1 minute"), action: code(text) }))
 
         expect(yield* bad("const x = {")).toMatchObject({ _tag: "Automation.InvalidError" })
+        expect(yield* bad("// @input: x <<'EOF'\nunterminated")).toMatchObject({
+          reason: 'SyntaxError: input block "x" has no closing EOF line (line 1, col 1)',
+        })
+        expect(yield* bad("// @input: x <<'EOF'\ncat <<EOF\nEOF\necho done\nEOF\nreturn")).toMatchObject({
+          reason:
+            "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
+        })
         expect(yield* bad("return await tools.slack[name]({})")).toMatchObject({ _tag: "Automation.InvalidError" })
         expect(yield* bad("return await tools.slack.missing({})")).toMatchObject({
           reason: "Unknown Code Mode tool: slack.missing",

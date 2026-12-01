@@ -168,20 +168,27 @@ describe("CodeMode", () => {
             "END",
             '  // @input: crlf <<"CR"\r',
             "a\r",
+            "b\r",
             "CR\r",
             "// @input: bare << BARE",
             "BARE",
             "return { note: await tools.echo({ text: inputs.note }), crlf: inputs.crlf, bare: inputs.bare }",
           ].join("\n"),
         ),
-      ).toBe(JSON.stringify({ note: body, crlf: "a\r", bare: "" }))
+      ).toBe(JSON.stringify({ note: body, crlf: "a\r\nb", bare: "" }))
       expect(yield* run(["// @input: note <<'EOF'", "a", "b", "EOF", "const x = ;"].join("\n"))).toContain(
         "(line 5, col",
       )
-      expect(yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "EOF", "return 1"].join("\n"))).toBe(
-        "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
+      // A program that fails to parse is explained by a later line equal to a block's tag: the block ended early.
+      expect(
+        yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "echo done", "EOF", "return 1"].join("\n")),
+      ).toBe(
+        "SyntaxError: line 6 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 6, col 1)",
       )
-      // Only a line after a block's opener can be where that block closed early, and only an exact one.
+      // A program that parses never has a collision, and a line before a block's opener is never one.
+      expect(
+        yield* run(["// @input: x <<'result'", "1", "result", "const result = inputs.x", "result"].join("\n")),
+      ).toBe("1")
       expect(
         yield* run(
           [
@@ -192,17 +199,25 @@ describe("CodeMode", () => {
             "1",
             "EOF",
             "const after = `",
+            "EOF",
             "  EOF`",
             "return [before, inputs.x, after].join('|')",
           ].join("\n"),
         ),
-      ).toBe("cat <<EOF\nEOF\n|1|\n  EOF")
+      ).toBe("cat <<EOF\nEOF\n|1|\nEOF\n  EOF")
       expect(yield* run(["return 1", "// @input: note <<'EOF'", "a"].join("\n"))).toBe(
         'SyntaxError: input block "note" has no closing EOF line (line 2, col 1)',
       )
       expect(
         yield* run(["// @input: a <<'X'", "1", "X", "// @input: a <<'Y'", "2", "Y", "return inputs.a"].join("\n")),
       ).toBe('SyntaxError: duplicate input block name "a" (line 4, col 1)')
+      expect(yield* run("const inputs = 2\nreturn inputs")).toBe("2")
+      expect(yield* run(["// @input: __proto__ <<'X'", "p", "X", "return inputs.__proto__"].join("\n"))).toBe("p")
+      expect(
+        yield* run(
+          ["// @input: __proto__ <<'X'", "1", "X", "// @input: __proto__ <<'Y'", "2", "Y", "return 1"].join("\n"),
+        ),
+      ).toBe('SyntaxError: duplicate input block name "__proto__" (line 4, col 1)')
     }).pipe(Effect.scoped, Effect.provide(toolNode)),
   )
 })

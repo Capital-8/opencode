@@ -196,6 +196,15 @@ export const create = (
     output: ExecuteOutput,
     execute: ({ code }, context) =>
       Effect.gen(function* () {
+        const blocks = CodeModeInputBlocks.parse(code)
+        if (!blocks.ok) {
+          const output = formatResult({ ok: false, error: blocks.error, toolCalls: [] }, [])
+          return {
+            output: { output, toolCalls: [], files: [], error: true as const },
+            content: [{ type: "text" as const, text: output }],
+            metadata: { toolCalls: [], error: true },
+          }
+        }
         const callIndex = yield* Ref.make(0)
         const files = yield* Ref.make<Array<CollectedFiles>>([])
         // Changed only under the lock; each publish and the result take a copy.
@@ -229,63 +238,57 @@ export const create = (
         // The files the program changes, shown under the call as it runs and when it ends in the foreground. A failed
         // or stopped one keeps them too, since they really changed.
         const diffs = CodeModeDiffs.make(record(() => {}))
-        const blocks = CodeModeInputBlocks.parse(code)
-        const result = yield* (
-          blocks.ok
-            ? runtime(inventory).execute(
-                blocks.code,
-                Object.keys(blocks.inputs).length > 0 ? { inputs: blocks.inputs } : undefined,
-                { extensions: runExtensions(services !== undefined, agents !== undefined) },
-              )
-            : Effect.succeed<CodeMode.Result>({
-                ok: false,
-                error: {
-                  kind: "ParseError",
-                  message: `SyntaxError: ${blocks.message} (line ${blocks.line}, col 1)`,
-                  location: { line: blocks.line, column: 1 },
-                },
-                toolCalls: [],
-              })
-        ).pipe(
-          Effect.provideService(Run, {
-            executeTool: (name, tool, input) =>
-              Effect.gen(function* () {
-                const index = yield* Ref.getAndUpdate(callIndex, (index) => index + 1)
-                // Its own ID, so plugin hooks and traces can tell the program's calls apart. It has no row, so
-                // until the program ends its permission requests show on this call's.
-                const id = CallID.make(`call_${Identifier.ascending()}`)
-                yield* permission.nested(id, context.id).pipe(Scope.provide(scope))
-                // The program sees the same failure text the model gets for a direct call.
-                const call = executeTool(name, tool, input, {
-                  ...context,
-                  id,
-                  codemode: true,
-                  // Progress replaces the execute call's own, so an inner tool's updates would hide the call rows.
-                  progress: () => Effect.void,
-                  // A stop is the execute call's to handle: a nested call never fails it with its own error.
-                  cancel: undefined,
-                }).pipe(
-                  Effect.provideService(Parent, context.id),
-                  Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
-                )
-                // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
-                const executed = yield* CodeModeDiffs.around(diffs, name, input, call)
-                const content = resultContent(executed)
-                const outputFileParts = outputFiles(content)
-                if (outputFileParts.length > 0)
-                  yield* Ref.update(files, (items) => [...items, { index, files: outputFileParts }])
-                return resultValue(executed)
-              }),
-            hooks: progressHooks(record),
-          }),
-          // A failed or interrupted call keeps its last progress, so send pending rows before it settles.
-          Effect.onError(() =>
-            lock.withPermit(Ref.get(trailing).pipe(Effect.flatMap((pending) => (pending ? publish : Effect.void)))),
-          ),
-          // Readers outlive the fetch call that returned them, up to the end of this program's scope.
-          Effect.provide(yield* executionServices(context, permission, services, api, agents)),
-          Effect.provideService(CodeModeDiffs.Service, diffs),
-        )
+        const executed = yield* runtime(inventory)
+          .execute(
+            blocks.code,
+            { inputs: blocks.inputs },
+            {
+              extensions: runExtensions(services !== undefined, agents !== undefined),
+            },
+          )
+          .pipe(
+            Effect.provideService(Run, {
+              executeTool: (name, tool, input) =>
+                Effect.gen(function* () {
+                  const index = yield* Ref.getAndUpdate(callIndex, (index) => index + 1)
+                  // Its own ID, so plugin hooks and traces can tell the program's calls apart. It has no row, so
+                  // until the program ends its permission requests show on this call's.
+                  const id = CallID.make(`call_${Identifier.ascending()}`)
+                  yield* permission.nested(id, context.id).pipe(Scope.provide(scope))
+                  // The program sees the same failure text the model gets for a direct call.
+                  const call = executeTool(name, tool, input, {
+                    ...context,
+                    id,
+                    codemode: true,
+                    // Progress replaces the execute call's own, so an inner tool's updates would hide the call rows.
+                    progress: () => Effect.void,
+                    // A stop is the execute call's to handle: a nested call never fails it with its own error.
+                    cancel: undefined,
+                  }).pipe(
+                    Effect.provideService(Parent, context.id),
+                    Effect.mapError((error) => new ToolFailure({ message: toSessionError(error).message, error })),
+                  )
+                  // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
+                  const executed = yield* CodeModeDiffs.around(diffs, name, input, call)
+                  const content = resultContent(executed)
+                  const outputFileParts = outputFiles(content)
+                  if (outputFileParts.length > 0)
+                    yield* Ref.update(files, (items) => [...items, { index, files: outputFileParts }])
+                  return resultValue(executed)
+                }),
+              hooks: progressHooks(record),
+            }),
+            // A failed or interrupted call keeps its last progress, so send pending rows before it settles.
+            Effect.onError(() =>
+              lock.withPermit(Ref.get(trailing).pipe(Effect.flatMap((pending) => (pending ? publish : Effect.void)))),
+            ),
+            // Readers outlive the fetch call that returned them, up to the end of this program's scope.
+            Effect.provide(yield* executionServices(context, permission, services, api, agents)),
+            Effect.provideService(CodeModeDiffs.Service, diffs),
+          )
+        const result = executed.ok
+          ? executed
+          : { ...executed, error: CodeModeInputBlocks.explain(blocks, executed.error) }
         const toolCalls = calls.slice()
         const collected = (yield* Ref.get(files))
           .toSorted((left, right) => left.index - right.index)
@@ -442,14 +445,20 @@ export const check = (
     readonly services?: Context.Context<Services>
   },
   executeTool: (name: string, tool: Info, input: unknown) => Effect.Effect<Result, Error>,
-) =>
-  CodeMode.make({
+) => {
+  const blocks = CodeModeInputBlocks.parse(input.code)
+  if (!blocks.ok) return Effect.succeed<CodeMode.Result>({ ok: false, error: blocks.error, toolCalls: [] })
+  return CodeMode.make({
     tools: inventoryTools(inventory),
     extensions,
     hooks: runHooks,
     limits: input.limits,
   })
-    .execute(input.code, input.bindings, { extensions: runExtensions(input.services !== undefined, false) })
+    .execute(
+      blocks.code,
+      { ...input.bindings, inputs: blocks.inputs },
+      { extensions: runExtensions(input.services !== undefined, false) },
+    )
     .pipe(
       Effect.provideService(Run, {
         executeTool: (name, tool, input) => executeTool(name, tool, input).pipe(Effect.map(resultValue)),
@@ -459,8 +468,13 @@ export const check = (
         Effect.flatMap(executionServices(input.context, input.permission, input.services), (services) =>
           Effect.provide(program, services),
         ),
+      Effect.map(
+        (result): CodeMode.Result =>
+          result.ok ? result : { ...result, error: CodeModeInputBlocks.explain(blocks, result.error) },
+      ),
       Effect.scoped,
     )
+}
 
 function inventoryTools(inventory: Inventory) {
   // A path may carry namespace metadata, a callable tool, child tools, or all three.

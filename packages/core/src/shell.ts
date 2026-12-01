@@ -878,7 +878,7 @@ const layer = () =>
           toolCall: input.toolCall,
           waited: input.waited === true,
           outputPath: storagePath,
-          ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+          stdin: input.stdin,
         }
 
         // The daemon gives its commands no standard input, so a command with stdin is spawned here.

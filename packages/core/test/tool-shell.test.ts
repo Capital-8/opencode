@@ -1035,27 +1035,21 @@ describe("ShellTool", () => {
         Effect.gen(function* () {
           const command = isWindows ? "[Console]::Out.Write([Console]::In.ReadToEnd())" : "cat"
           const text = ['echo "$HOME" `date` ${x} C:\\temp', "EOF", "  last"].join("\n")
+          const script = [
+            "// @input: text <<'END'",
+            text,
+            "END",
+            `return (await tools.shell({ command: ${JSON.stringify(command)}, stdin: inputs.text })).output`,
+          ].join("\n")
           const result = yield* executeTool(registry, {
             sessionID,
             ...toolIdentity,
-            call: {
-              type: "tool-call",
-              id: "call-stdin-shell",
-              name: "execute",
-              input: {
-                code: [
-                  "// @input: text <<'END'",
-                  text,
-                  "END",
-                  `return (await tools.shell({ command: ${JSON.stringify(command)}, stdin: inputs.text })).output`,
-                ].join("\n"),
-              },
-            },
+            call: { type: "tool-call", id: "call-stdin-shell", name: "execute", input: { code: script } },
           })
           expect(result.status).toBe("completed")
           expect(result.output.output).toBe(text)
           const automation = yield* registry.check({
-            code: `return (await tools.shell(${JSON.stringify({ command, stdin: text })})).output`,
+            code: script,
             tools: ["shell"],
             bindings: {},
             policy: Permission.Policy.fromRules([{ action: "*", resource: "*", effect: "allow" }]),

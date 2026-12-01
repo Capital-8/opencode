@@ -477,7 +477,7 @@ export const Plugin = {
                     {
                       command: input.command,
                       cwd,
-                      ...("stdin" in input && input.stdin !== undefined ? { stdin: input.stdin } : {}),
+                      stdin: "stdin" in input ? input.stdin : undefined,
                       // The environment a command runs in is settled from the requested working directory, before
                       // hooks run. A hook may move the directory; today that cannot change the environment.
                       environment: target.environment,
