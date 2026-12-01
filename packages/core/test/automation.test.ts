@@ -1481,7 +1481,7 @@ describe("Automation", () => {
         })
         expect(yield* bad("// @input: x <<'EOF'\ncat <<EOF\nEOF\necho done\nEOF\nreturn")).toMatchObject({
           reason:
-            "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
+            "SyntaxError: Unexpected token. Code must be plain JavaScript written as a program body. (line 4, col 6). Line 5 equals the tag of the input block opened at line 1; if the block ended early there, pick a tag no body line uses.",
         })
         const automation = yield* automations.create({
           sessionID,

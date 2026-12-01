@@ -191,18 +191,23 @@ describe("CodeMode", () => {
             "// @input: bare <<EOF",
             "  // @input: indented <<'EOF'",
             "//@input: tight <<'EOF'",
-            "return Object.keys(inputs).length",
+            "return typeof inputs",
           ].join("\n"),
         ),
-      ).toBe("0")
-      expect(yield* run(["return typeof inputs.late", "// @input: late <<'EOF'", "late", "EOF"].join("\n"))).toBe(
+      ).toBe("undefined")
+      expect(yield* run(["return typeof inputs", "// @input: late <<'EOF'", "late", "EOF"].join("\n"))).toBe(
         "undefined",
       )
-      // A program that fails to parse is explained by a later line equal to a block's tag: the block ended early.
+      // A program that fails to parse keeps its error, with a hint when a line equals a block's tag.
       expect(
         yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "echo done", "EOF", "return 1"].join("\n")),
       ).toBe(
-        "SyntaxError: line 6 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 6, col 1)",
+        "SyntaxError: Unexpected token. Code must be plain JavaScript written as a program body. (line 5, col 6). Line 6 equals the tag of the input block opened at line 1; if the block ended early there, pick a tag no body line uses.",
+      )
+      expect(
+        yield* run(["// @input: x <<'EOF'", "1", "EOF", "const t = `", "EOF", "`", "const y = ;"].join("\n")),
+      ).toStartWith(
+        "SyntaxError: Unexpected token. Code must be plain JavaScript written as a program body. (line 7, col",
       )
       // A program that parses never has a collision.
       expect(

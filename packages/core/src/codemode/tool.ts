@@ -241,7 +241,7 @@ export const create = (
         // or stopped one keeps them too, since they really changed.
         const diffs = CodeModeDiffs.make(record(() => {}))
         const executed = yield* runtime(inventory)
-          .execute(blocks?.code ?? code, blocks && { inputs: blocks.inputs }, {
+          .execute(blocks?.code ?? code, blocks?.inputs && { inputs: blocks.inputs }, {
             extensions: runExtensions(services !== undefined, agents !== undefined),
           })
           .pipe(
@@ -453,9 +453,13 @@ export const check = (
     hooks: runHooks,
     limits: input.limits,
   })
-    .execute(blocks?.code ?? input.code, blocks ? { ...input.bindings, inputs: blocks.inputs } : input.bindings, {
-      extensions: runExtensions(input.services !== undefined, false),
-    })
+    .execute(
+      blocks?.code ?? input.code,
+      blocks?.inputs ? { ...input.bindings, inputs: blocks.inputs } : input.bindings,
+      {
+        extensions: runExtensions(input.services !== undefined, false),
+      },
+    )
     .pipe(
       Effect.provideService(Run, {
         executeTool: (name, tool, input) => executeTool(name, tool, input).pipe(Effect.map(resultValue)),
