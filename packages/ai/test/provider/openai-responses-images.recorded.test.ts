@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Effect } from "effect"
-import { ai, LLMEvent, Message } from "../../src/effect.js"
+import { ai, LLMEvent, Message, ToolChoice } from "../../src/effect.js"
 import { OpenAI } from "../../src/providers.js"
 import { recordedTests } from "../recorded-test.js"
 import { generateResponse } from "../lib/response.js"
@@ -35,7 +35,7 @@ describe("OpenAI Responses image generation recorded", () => {
           model: openai.responses("gpt-5-mini"),
           messages: [initial],
           tools,
-          toolChoice: "image_generation",
+          toolChoice: ToolChoice.named("image_generation"),
         }),
       )
 
@@ -55,7 +55,7 @@ describe("OpenAI Responses image generation recorded", () => {
           model: openai.responses("gpt-5-mini"),
           messages: [initial, response.message, Message.user("Now make the triangle blue.")],
           tools,
-          toolChoice: "image_generation",
+          toolChoice: ToolChoice.named("image_generation"),
         }),
       )
       const editedResult = edited.events.find(LLMEvent.is.toolResult)

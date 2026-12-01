@@ -13,6 +13,7 @@ import {
   type GenerationOptionsFields,
 } from "./options.js"
 import { ProviderID } from "./ids.js"
+import { AIError, InvalidRequestError } from "./errors.js"
 import { Media } from "../media.js"
 import { Json } from "../utils/json.js"
 import { toEntry, type ToolChangesInput } from "../tool.js"
@@ -495,29 +496,50 @@ export const ToolEntry: Schema.Codec<ToolEntry> & {
   },
 )
 
-export class ToolChoice extends Schema.Class<ToolChoice>("LLM.ToolChoice")({
-  type: Schema.Literals(["auto", "none", "required", "tool"]),
-  name: Schema.optional(Schema.String),
-  disableParallelToolUse: Schema.optional(Schema.Boolean),
-}) {}
+const disableParallelToolUse = Schema.optional(Schema.Boolean)
+
+const toolChoiceSchema = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("auto"), disableParallelToolUse }),
+  Schema.Struct({ type: Schema.Literal("none"), disableParallelToolUse }),
+  Schema.Struct({ type: Schema.Literal("required"), disableParallelToolUse }),
+  Schema.Struct({ type: Schema.Literal("tool"), name: Schema.String, disableParallelToolUse }),
+]).pipe(Schema.toTaggedUnion("type"), Schema.annotate({ identifier: "LLM.ToolChoice" }))
+
+/** How the model may use tools: a mode (`auto`, `none`, `required`) or one tool forced by name. */
+export type ToolChoice = typeof toolChoiceSchema.Type
 
 export namespace ToolChoice {
   export type Mode = Exclude<ToolChoice["type"], "tool">
-  export type Input = ToolChoice | ConstructorParameters<typeof ToolChoice>[0] | ToolDefinition | string
-
-  const isMode = (value: string): value is Mode => value === "auto" || value === "none" || value === "required"
-
-  /** Select a specific named tool. */
-  export const named = (value: string) => new ToolChoice({ type: "tool", name: value })
-
-  /** Normalize ergonomic tool-choice inputs into the canonical `ToolChoice` class. */
-  export const make = (input: Input) => {
-    if (input instanceof ToolChoice) return input
-    if (input instanceof ToolDefinition) return named(input.name)
-    if (typeof input === "string") return isMode(input) ? new ToolChoice({ type: input }) : named(input)
-    return new ToolChoice(input)
-  }
+  /** A `ToolChoice`, a mode name, or a tool definition to force. Tool names go through `ToolChoice.named`. */
+  export type Input = ToolChoice | Mode | ToolDefinition
 }
+
+const isMode = (value: string): value is ToolChoice.Mode =>
+  value === "auto" || value === "none" || value === "required"
+
+const named = (name: string): ToolChoice => ({ type: "tool", name })
+
+export const ToolChoice: Schema.Codec<ToolChoice> & {
+  /** Force the tool with this name. */
+  readonly named: (name: string) => ToolChoice
+  /**
+   * Normalize a `ToolChoice`, a mode name or a tool definition. A string is always a mode; force a tool by name with
+   * `ToolChoice.named`.
+   */
+  readonly make: (input: ToolChoice.Input) => ToolChoice
+} = withStatics(toolChoiceSchema, {
+  named,
+  make: (input: ToolChoice.Input): ToolChoice => {
+    if (input instanceof ToolDefinition) return named(input.name)
+    if (typeof input !== "string") return input
+    if (isMode(input)) return { type: input }
+    throw new AIError({
+      reason: new InvalidRequestError({
+        message: `Unknown tool choice mode "${input}"; use ToolChoice.named("${input}") to force a tool`,
+      }),
+    })
+  },
+})
 
 /**
  * A normalized text request, the plain object `ai.request(...)` returns. Edit it with a spread, such as

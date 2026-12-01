@@ -10,6 +10,7 @@ import {
   Media,
   Message,
   ToolCallPart,
+  ToolChoice,
   ToolDefinition,
   ToolNamespace,
   ToolResultPart,
@@ -148,7 +149,7 @@ describe("OpenAI Responses route", () => {
           model,
           prompt: "Show me a rooftop garden.",
           tools: [OpenAI.imageGeneration({ action: "generate", quality: "high", size: "1024x1024" })],
-          toolChoice: "image_generation",
+          toolChoice: ToolChoice.named("image_generation"),
         }),
       )
 

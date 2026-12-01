@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { ConfigProvider, Effect } from "effect"
 import { HttpClientRequest } from "effect/http"
-import { ai, LanguageModel, LLMEvent, Media, Message, SystemPart, ToolDefinition } from "../../src/effect.js"
+import { ai, LanguageModel, LLMEvent, Media, Message, SystemPart, ToolChoice, ToolDefinition } from "../../src/effect.js"
 import { Mistral } from "../../src/providers/index.js"
 import { MistralChat } from "../../src/protocols/index.js"
 import { LLMClient } from "../../src/route.js"
@@ -62,7 +62,7 @@ describe("Mistral Chat", () => {
             ToolDefinition.make({ name: "lookup", description: "Look up a city", inputSchema: { type: "object" } }),
             ToolDefinition.make({ name: "other", description: "Other operation", inputSchema: {} }),
           ],
-          toolChoice: "lookup",
+          toolChoice: ToolChoice.named("lookup"),
           affinity: "session-1",
           maxTokens: 64,
           seed: 7,

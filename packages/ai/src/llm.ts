@@ -328,7 +328,7 @@ const prepare = (input: Input) => {
         : {
             ...rest,
             tools: [...tools, output],
-            toolChoice: tools.length === 0 ? ToolChoice.named(OBJECT_TOOL) : new ToolChoice({ type: "required" }),
+            toolChoice: tools.length === 0 ? ToolChoice.named(OBJECT_TOOL) : { type: "required" },
           },
     )
     const duplicate = built.tools.find(

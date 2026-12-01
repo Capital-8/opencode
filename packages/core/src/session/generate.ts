@@ -79,7 +79,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
             tools: input.output === undefined ? undefined : outputTools(input.output),
             system: input.system === undefined ? [] : [SystemPart.make(input.system)],
             messages: [Message.user(input.prompt)],
-            ...(input.output === undefined ? {} : { toolChoice: OUTPUT_TOOL }),
+            ...(input.output === undefined ? {} : { toolChoice: ToolChoice.named(OUTPUT_TOOL) }),
           })
           return { session: input.session, model, prepared: req }
         })
@@ -113,7 +113,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
               ...(history.instructionUpdate ? [Message.system(history.instructionUpdate)] : []),
               Message.user(input.prompt),
             ],
-            ...(input.output === undefined ? {} : { toolChoice: OUTPUT_TOOL }),
+            ...(input.output === undefined ? {} : { toolChoice: ToolChoice.named(OUTPUT_TOOL) }),
           })
           return { session: selection.session, model, prepared: req }
         })
@@ -133,7 +133,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
               .generate(
                 {
                   ...prepared.prepared.request,
-                  toolChoice: new ToolChoice({ type: "auto" }),
+                  toolChoice: { type: "auto" },
                   system: [
                     ...prepared.prepared.request.system,
                     SystemPart.make(`Return your answer by calling the \`${OUTPUT_TOOL}\` tool.`),

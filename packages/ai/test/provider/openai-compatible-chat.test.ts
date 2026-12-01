@@ -234,7 +234,7 @@ describe("OpenAI-compatible Chat route", () => {
               inputSchema: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
             },
           ],
-          toolChoice: "lookup",
+          toolChoice: ToolChoice.named("lookup"),
           messages: [
             Message.user("What is the weather?"),
             Message.assistant([ToolCallPart.make({ id: "call_1", name: "lookup", input: { query: "weather" } })]),

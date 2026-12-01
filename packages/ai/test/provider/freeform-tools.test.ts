@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test"
 import { Effect, Schema } from "effect"
-import { ai, type Freeform, LanguageModel, LLMEvent, Message, toDefinitions, ToolCallPart } from "../../src/effect.js"
+import { ai, type Freeform, LanguageModel, LLMEvent, Message, toDefinitions, ToolCallPart, ToolChoice } from "../../src/effect.js"
 import * as AmazonBedrockMantle from "../../src/providers/amazon-bedrock-mantle.js"
 import * as Anthropic from "../../src/providers/anthropic.js"
 import * as Azure from "../../src/providers/azure.js"
@@ -36,7 +36,7 @@ const lark = tools({ type: "lark", grammar: GRAMMAR })
 const plain = tools()
 
 const body = (model: LanguageModel, freeform = lark) =>
-  compileRequest(ai.request({ model, prompt: "Run it.", tools: freeform, toolChoice: "run" })).pipe(
+  compileRequest(ai.request({ model, prompt: "Run it.", tools: freeform, toolChoice: ToolChoice.named("run") })).pipe(
     Effect.map((prepared) => prepared.body),
   )
 

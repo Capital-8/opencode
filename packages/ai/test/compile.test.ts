@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Ref, Schema } from "effect"
 import { HttpClientRequest, HttpClientResponse } from "effect/http"
-import { ai, Message, ToolCallPart, ToolDefinition, ToolNamespace, TextPart } from "../src/effect.js"
+import { ai, Message, ToolCallPart, ToolChoice, ToolDefinition, ToolNamespace, TextPart } from "../src/effect.js"
 import {
   AnthropicMessages,
   BedrockConverse,
@@ -209,7 +209,7 @@ describe("request option precedence", () => {
                   tools: [ToolDefinition.make({ name: "lookup", description: "Look up", inputSchema: {} })],
                 }),
               ],
-              toolChoice: "crm.lookup",
+              toolChoice: ToolChoice.named("crm.lookup"),
             }),
           )
           const body = JSON.stringify(prepared.body)
@@ -235,7 +235,7 @@ describe("request option precedence", () => {
                 tools: [ToolDefinition.make({ name: "customer.lookup", description: "Look up", inputSchema: {} })],
               }),
             ],
-            toolChoice: name,
+            toolChoice: ToolChoice.named(name),
           }),
         ).pipe(Effect.map((prepared) => prepared.body.tool_choice))
       // A dotted leaf flattens as flattenTools names it.
@@ -268,7 +268,7 @@ describe("request option precedence", () => {
             }),
             Message.user("Look up a customer"),
           ],
-          toolChoice: "crm.lookup",
+          toolChoice: ToolChoice.named("crm.lookup"),
         }),
       )
       expect(prepared.body.tool_choice).toMatchObject({ type: "tool", name: "crm_lookup" })
@@ -291,7 +291,7 @@ describe("request option precedence", () => {
             Message.user("Look up a customer"),
             Message.assistant(ToolCallPart.make({ id: "call_1", name: "lookup", namespace: "crm", input: {} })),
           ],
-          toolChoice: "crm.lookup",
+          toolChoice: ToolChoice.named("crm.lookup"),
         }),
       )
       const json = JSON.stringify(body)

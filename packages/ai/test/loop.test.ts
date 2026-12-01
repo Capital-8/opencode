@@ -8,6 +8,7 @@ import {
   LLMEvent,
   ProviderInternalError,
   tool,
+  ToolChoice,
   ToolFailure,
   Message,
 } from "../src/effect.js"
@@ -255,7 +256,7 @@ describe("ai.loop", () => {
           model,
           prompt: "Read the file.",
           tools: [read_file],
-          toolChoice: "read_file",
+          toolChoice: ToolChoice.named("read_file"),
           schema: Schema.Struct({ text: Schema.String }),
         })
         .pipe(Stream.runDrain)

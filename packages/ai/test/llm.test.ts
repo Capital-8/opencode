@@ -202,15 +202,17 @@ describe("llm constructors", () => {
     const tool = ToolDefinition.make({ name: "lookup", description: "Lookup data", inputSchema: { type: "object" } })
 
     expect(tool).toBeInstanceOf(ToolDefinition)
-    expect(ToolChoice.make("lookup")).toEqual(new ToolChoice({ type: "tool", name: "lookup" }))
-    expect(ToolChoice.named("required")).toEqual(new ToolChoice({ type: "tool", name: "required" }))
-    expect(ToolChoice.make(tool)).toEqual(new ToolChoice({ type: "tool", name: "lookup" }))
+    expect(ToolChoice.named("lookup")).toEqual({ type: "tool", name: "lookup" })
+    expect(ToolChoice.named("required")).toEqual({ type: "tool", name: "required" })
+    expect(ToolChoice.make(tool)).toEqual({ type: "tool", name: "lookup" })
   })
 
-  test("builds tool choice modes from reserved strings", () => {
-    expect(ToolChoice.make("auto")).toEqual(new ToolChoice({ type: "auto" }))
-    expect(ToolChoice.make("none")).toEqual(new ToolChoice({ type: "none" }))
-    expect(ToolChoice.make("required")).toEqual(new ToolChoice({ type: "required" }))
+  test("reads strings only as tool choice modes", () => {
+    expect(ToolChoice.make("auto")).toEqual({ type: "auto" })
+    expect(ToolChoice.make("none")).toEqual({ type: "none" })
+    expect(ToolChoice.make("required")).toEqual({ type: "required" })
+    // @ts-expect-error a tool name must go through ToolChoice.named
+    expect(() => ToolChoice.make("lookup")).toThrow('use ToolChoice.named("lookup")')
     expect(
       ai.request({
         model: LanguageModel.make({
@@ -221,7 +223,7 @@ describe("llm constructors", () => {
         prompt: "Use tools if needed.",
         toolChoice: "required",
       }).toolChoice,
-    ).toEqual(new ToolChoice({ type: "required" }))
+    ).toEqual({ type: "required" })
   })
 
   test("builds assistant tool calls and tool result messages", () => {
