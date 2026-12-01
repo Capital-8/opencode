@@ -445,21 +445,18 @@ export const check = (
   },
   executeTool: (name: string, tool: Info, input: unknown) => Effect.Effect<Result, Error>,
 ) => {
-  const blocks = input.services === undefined ? undefined : CodeModeInputBlocks.parse(input.code)
-  if (blocks?.ok === false) return Effect.succeed<CodeMode.Result>({ ok: false, error: blocks.error, toolCalls: [] })
+  // Always, unlike `execute`: automations run through here, and their code was scanned for approval without its blocks.
+  const blocks = CodeModeInputBlocks.parse(input.code)
+  if (!blocks.ok) return Effect.succeed<CodeMode.Result>({ ok: false, error: blocks.error, toolCalls: [] })
   return CodeMode.make({
     tools: inventoryTools(inventory),
     extensions,
     hooks: runHooks,
     limits: input.limits,
   })
-    .execute(
-      blocks?.code ?? input.code,
-      blocks?.inputs ? { ...input.bindings, inputs: blocks.inputs } : input.bindings,
-      {
-        extensions: runExtensions(input.services !== undefined, false),
-      },
-    )
+    .execute(blocks.code, blocks.inputs ? { ...input.bindings, inputs: blocks.inputs } : input.bindings, {
+      extensions: runExtensions(input.services !== undefined, false),
+    })
     .pipe(
       Effect.provideService(Run, {
         executeTool: (name, tool, input) => executeTool(name, tool, input).pipe(Effect.map(resultValue)),
@@ -471,7 +468,7 @@ export const check = (
         ),
       Effect.map(
         (result): CodeMode.Result =>
-          result.ok || !blocks ? result : { ...result, error: CodeModeInputBlocks.explain(blocks, result.error) },
+          result.ok ? result : { ...result, error: CodeModeInputBlocks.explain(blocks, result.error) },
       ),
       Effect.scoped,
     )

@@ -6,7 +6,6 @@ import { Array, Effect, Option, Result, Schema } from "effect"
 import { Agent } from "../agent.js"
 import { CodeModeInputBlocks } from "../codemode/input-blocks.js"
 import { CodeModeTool } from "../codemode/tool.js"
-import { Flag } from "../flag.js"
 import { Permission } from "../permission.js"
 import { Plugin } from "../plugin/service.js"
 import type { SessionMessage } from "../session/message.js"
@@ -68,23 +67,22 @@ type ProgramScan = { readonly tools: ReadonlyArray<string>; readonly actions: Re
 // Script text is immutable. Only cache the static scan, never tool registrations or permission decisions.
 const scans = new Map<string, Result.Result<ProgramScan, string>>()
 
-// With full_codemode, a program's leading input blocks are taken out before it is scanned, as when it runs.
-function scan(code: string, full: boolean) {
-  const key = `${full ? 1 : 0}${code}`
-  const cached = scans.get(key)
+function scan(code: string) {
+  const cached = scans.get(code)
   if (cached) return cached
-  const scanned = scanProgram(code, full)
+  const scanned = scanProgram(code)
   if (scans.size === 16) for (const oldest of scans.keys().take(1)) scans.delete(oldest)
-  scans.set(key, scanned)
+  scans.set(code, scanned)
   return scanned
 }
 
-function scanProgram(code: string, full: boolean): Result.Result<ProgramScan, string> {
-  const blocks = full ? CodeModeInputBlocks.parse(code) : undefined
-  if (blocks?.ok === false) return Result.fail(blocks.error.message)
-  const scanned = CodeMode.scanProgram(blocks?.code ?? code, ["fetch", "Bun"], ["slice"])
-  if (Result.isFailure(scanned))
-    return Result.fail((blocks ? CodeModeInputBlocks.explain(blocks, scanned.failure) : scanned.failure).message)
+// Input blocks are always taken out, as `Tool.check` does when the program runs, so authorization at creation and
+// every run see the same program whatever the flags.
+function scanProgram(code: string): Result.Result<ProgramScan, string> {
+  const blocks = CodeModeInputBlocks.parse(code)
+  if (!blocks.ok) return Result.fail(blocks.error.message)
+  const scanned = CodeMode.scanProgram(blocks.code, ["fetch", "Bun"], ["slice"])
+  if (Result.isFailure(scanned)) return Result.fail(CodeModeInputBlocks.explain(blocks, scanned.failure).message)
   const forbidden = scanned.success.tools.find((path) => FORBIDDEN_TOOLS.has(path))
   if (forbidden !== undefined) return Result.fail(`Tool ${forbidden} cannot be used inside an automation`)
   return Result.succeed({ tools: scanned.success.tools, actions: extensionActions(scanned.success) })
@@ -101,7 +99,7 @@ export const authorize = Effect.fnUntraced(function* (
   action: Automation.CodeAction,
   invocation?: Invocation,
 ) {
-  const scanned = yield* Effect.fromResult(scan(action.code, yield* Flag.enabled("full_codemode")))
+  const scanned = yield* Effect.fromResult(scan(action.code))
   yield* Plugin.awaitActivation
   const permission = yield* Permission.Service
   const agents = yield* Agent.Service
@@ -200,7 +198,7 @@ export const run = Effect.fnUntraced(
     const agent = yield* agents.select(session.agent)
     if (!agent.info) return { ok: false as const, error: `Agent not found: ${agent.id}` }
 
-    const scanned = scan(action.code, yield* Flag.enabled("full_codemode"))
+    const scanned = scan(action.code)
     if (Result.isFailure(scanned)) return { ok: false as const, error: scanned.failure }
 
     const resolved = yield* Effect.result(resolveCapabilities(scanned.success))
