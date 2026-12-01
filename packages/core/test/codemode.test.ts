@@ -181,6 +181,22 @@ describe("CodeMode", () => {
       expect(yield* run(["// @input: script <<'EOF'", "cat <<EOF", "hi", "EOF", "EOF", "return 1"].join("\n"))).toBe(
         "SyntaxError: line 5 equals the tag of the input block opened at line 1; pick a tag no body line uses (line 5, col 1)",
       )
+      // Only a line after a block's opener can be where that block closed early, and only an exact one.
+      expect(
+        yield* run(
+          [
+            "const before = `cat <<EOF",
+            "EOF",
+            "`",
+            "// @input: x <<'EOF'",
+            "1",
+            "EOF",
+            "const after = `",
+            "  EOF`",
+            "return [before, inputs.x, after].join('|')",
+          ].join("\n"),
+        ),
+      ).toBe("cat <<EOF\nEOF\n|1|\n  EOF")
       expect(yield* run(["return 1", "// @input: note <<'EOF'", "a"].join("\n"))).toBe(
         'SyntaxError: input block "note" has no closing EOF line (line 2, col 1)',
       )

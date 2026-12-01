@@ -37,9 +37,8 @@ export function parse(source: string): Parsed {
   // A body line equal to its tag ends the block early, and the rest of the body is left to parse as JavaScript.
   const collision = program
     .flatMap((line, index) => {
-      const tag = line.trim()
-      const opener =
-        openers.findLast((item) => item.tag === tag && item.line <= index) ?? openers.find((item) => item.tag === tag)
+      const tag = stripCR(line)
+      const opener = openers.findLast((item) => item.tag === tag && item.line <= index)
       return opener ? [{ line: index + 1, opener: opener.line }] : []
     })
     .at(0)
