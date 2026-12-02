@@ -24749,9 +24749,6 @@
               "type": "string"
             }
           },
-          "required": {
-            "type": "boolean"
-          },
           "metadata": {
             "type": "object"
           },
@@ -30824,9 +30821,6 @@
                 "items": {
                   "type": "string"
                 }
-              },
-              "required": {
-                "type": "boolean"
               },
               "metadata": {
                 "type": "object"

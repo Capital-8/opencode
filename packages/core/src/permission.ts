@@ -269,14 +269,15 @@ const layer = Layer.effect(
       input: AssertInput,
       result: { readonly message?: string; readonly required?: boolean; readonly save?: readonly string[] },
     ): Request {
+      const base = input.metadata && withoutUndefined(input.metadata)
+      const metadata = result.required ? { ...base, required: true } : base
       return {
         id: input.id ?? ID.create(),
         sessionID: input.sessionID,
         action: input.action,
         resources: input.resources,
         save: result.save,
-        required: result.required || undefined,
-        metadata: input.metadata && withoutUndefined(input.metadata),
+        metadata,
         source: row(input.source),
         message: result.message,
       }
@@ -394,7 +395,7 @@ const layer = Layer.effect(
           if (input.reply !== "always" || !existing.request.save?.length) return
 
           for (const [id, item] of pending) {
-            if (item.request.required) continue
+            if (item.request.metadata?.required === true) continue
             const result = yield* evaluateInput({ ...item.request, agent: item.agent }).pipe(
               Effect.catchTag("Session.NotFoundError", () => Effect.undefined),
             )

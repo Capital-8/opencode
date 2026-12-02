@@ -14,5 +14,5 @@ Returns: `{ data: Permission.Request }`
 
 ## Types
 
-- `Permission.Request`: `{ id: string; sessionID: string; action: string; resources: string[]; save?: string[]; required?: boolean; metadata?: Record<string, unknown>; source?: Permission.Source; message?: string }`
+- `Permission.Request`: `{ id: string; sessionID: string; action: string; resources: string[]; save?: string[]; metadata?: Record<string, unknown>; source?: Permission.Source; message?: string }`
 - `Permission.Source`: `{ type: "tool"; messageID: string; id: string }`

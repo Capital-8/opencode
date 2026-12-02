@@ -211,7 +211,7 @@ export function Session(props: {
     )
   })
   const promptedPermissions = createMemo(() =>
-    local.permission.mode === "autoaccept" ? permissions().filter((request) => request.required) : permissions(),
+    local.permission.mode === "autoaccept" ? permissions().filter((request) => request.metadata?.required === true) : permissions(),
   )
   // The shown request stays until it is answered, so a newer one can't take its place under the cursor.
   const promptedPermission = createMemo((previous?: PermissionRequest) => {
@@ -280,7 +280,7 @@ export function Session(props: {
   createEffect(() => {
     if (local.permission.mode !== "autoaccept") return
     permissions().forEach((request) => {
-      if (request.required || autoApproved.has(request.id)) return
+      if (request.metadata?.required === true || autoApproved.has(request.id)) return
       autoApproved.add(request.id)
       void data.session.permission
         .reply({
@@ -2984,7 +2984,7 @@ function useToolPermission(part: () => SessionMessageAssistantTool | undefined) 
   return createMemo(() => {
     const request = data.session.permission
       .list(ctx.sessionID)
-      ?.find((item) => local.permission.mode !== "autoaccept" || item.required)
+      ?.find((item) => local.permission.mode !== "autoaccept" || item.metadata?.required === true)
     return request?.source?.type === "tool" && request.source.id === part()?.id
   })
 }

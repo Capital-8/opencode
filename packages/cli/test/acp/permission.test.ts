@@ -101,7 +101,7 @@ describe("acp permissions over the wire", () => {
   test("omits Always allow when a permission request has no save patterns", async () => {
     await using acp = await startSession({
       onPrompt: ({ sessionID, id }) =>
-        turn(sessionID, id, permissionAsked(sessionID, "perm_nosave", { action: "shell", required: true })),
+        turn(sessionID, id, permissionAsked(sessionID, "perm_nosave", { action: "shell" })),
       permission: allowOnce,
     })
 

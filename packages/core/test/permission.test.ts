@@ -1260,7 +1260,7 @@ describe("shell scanner permission impact", () => {
       )
       expect(asked.effect).toBe("ask")
       const pending = yield* service.get(Permission.ID.create("per_req"))
-      expect(pending?.required).toBe(true)
+      expect(pending?.metadata?.required).toBe(true)
       expect(pending?.save).toBeUndefined()
 
       // Required asks are not settled by another request's Always allow batch.
@@ -1288,7 +1288,7 @@ describe("shell scanner permission impact", () => {
         }),
       )
       expect(opaque.effect).toBe("ask")
-      expect((yield* service.get(Permission.ID.create("per_opaque")))?.required).toBe(true)
+      expect((yield* service.get(Permission.ID.create("per_opaque")))?.metadata?.required).toBe(true)
       yield* service.reply({ requestID: opaque.id, reply: "once" })
 
       // Unanalyzable shell commands also require approval when only a shell deny policy exists.
@@ -1302,7 +1302,7 @@ describe("shell scanner permission impact", () => {
         }),
       )
       expect(opaqueDeny.effect).toBe("ask")
-      expect((yield* service.get(Permission.ID.create("per_opaque_deny")))?.required).toBe(true)
+      expect((yield* service.get(Permission.ID.create("per_opaque_deny")))?.metadata?.required).toBe(true)
       yield* service.reply({ requestID: opaqueDeny.id, reply: "once" })
 
       // A later broad allow lifts earlier shell denies for opaque commands too.
@@ -1347,7 +1347,7 @@ describe("shell scanner permission impact", () => {
       expect(asked.effect).toBe("ask")
       const pending = yield* service.get(Permission.ID.create("per_nosave"))
       expect(pending?.save).toBeUndefined()
-      expect(pending?.required).toBeUndefined()
+      expect(pending?.metadata?.required).toBeUndefined()
       yield* service.reply({ requestID: asked.id, reply: "once" })
     }),
   )
