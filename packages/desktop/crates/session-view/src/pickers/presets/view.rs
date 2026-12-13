@@ -9,7 +9,7 @@ use rune::{Align, Color, El, KeyPlatform, Spring, TextStyle, Transition, Tx, col
 
 use super::actions::set_view;
 use super::state::{
-    Entry, PresetView, SpeedEvent, SpeedMenu, active_row, current_model, current_preset, effective_view, entries,
+    Entry, PresetView, SpeedEvent, SpeedMenu, active_row, current_model, current_preset, effective_view, entries, model_account_name,
 };
 use super::{BOLT, CLOCK, Offer, Speed, bolts_of, maker_of, offer_label, speed_name};
 use crate::palette::{Elevate as _, Pal};
@@ -108,6 +108,13 @@ pub fn trigger<S: PickerHost>(s: &S, p: &Pal, chevron: bool) -> El {
         let offered = pk.speeds_for(&item.key);
         words = words.child(speed_mark(p, sp, &offered));
     }
+    // Claude Agent, Go and Console can all show the same model and maker icon.
+    // Fold the account with the chevron before the model name has to truncate.
+    if chevron && let Some(item) = item {
+        words = words
+            .child(text("·").key("preset-account-dot").font(BUTTON).color(p.faint))
+            .child(text(model_account_name(pk, item)).key("preset-account").font(BUTTON).color(p.faint).shrink().truncate_fade());
+    }
     let body = match item {
         Some(item) => row()
             .key("preset-trigger-body")
@@ -164,7 +171,8 @@ pub fn trigger_label_w<S: PickerHost>(s: &S, measure: impl Fn(&str) -> f32) -> [
             w += BOLT_OFFSET;
         }
     }
-    [w, w]
+    let full = item.map_or(w, |item| w + 6.0 + measure("·") + 6.0 + measure(&model_account_name(pk, item)));
+    [w, full]
 }
 
 /// Full overlay layer: outside scrim, anchored preset popover, and optional speed submenu.
