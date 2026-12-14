@@ -4110,6 +4110,7 @@ declare module "opencode:plugin" {
     agent: AgentID
     model: ModelRef
     credentialID?: CredentialID
+    metadata?: Record<string, unknown>
     snapshot?: SnapshotID
     started: number
   }>
