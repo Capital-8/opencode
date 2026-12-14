@@ -90,6 +90,22 @@ const replayable = (message: SessionMessage.Info, boundary: Boundary) =>
     sameCredential(message.credentialID, boundary.credentialID) &&
     decodesWindow(message.native.messages))
 
+const isSystem = Schema.is(
+  Schema.Array(
+    Schema.Struct({
+      text: Schema.String,
+      metadata: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
+    }),
+  ),
+)
+
+export function stepSystem(message: SessionMessage.Info, model: Model.Ref) {
+  if (message.type !== "assistant" || message.model.providerID !== model.providerID || message.model.id !== model.id)
+    return []
+  const system = message.metadata?.stepSystem
+  return isSystem(system) ? system : []
+}
+
 const latestCompaction = Effect.fnUntraced(function* (
   db: DatabaseService,
   sessionID: SessionSchema.ID,

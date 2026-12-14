@@ -1,9 +1,12 @@
 import { Money } from "@opencode/schema/money"
 import { Agent } from "@opencode/schema/agent"
 import { Session } from "@opencode/core/session"
+import { SessionEvent } from "@opencode/core/session/event"
 import { openai } from "@opencode/ai/providers/openai"
 import { describe, expect } from "bun:test"
 import { Context, DateTime, Effect } from "effect"
+import { TestClock } from "effect/testing"
+import type { SessionStep } from "@opencode/plugin/effect/session"
 import { Credential } from "@opencode/core/credential"
 import { Integration } from "@opencode/core/integration"
 import { Location } from "@opencode/core/location"
@@ -63,6 +66,19 @@ const addGithubCopilotPlugin = Effect.fn(function* () {
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Expected value")
   return value
+}
+
+function persistentSteps(hooks: PluginHooks.Interface, sessionID: Session.ID) {
+  const model = Model.Ref.make({
+    providerID: Provider.ID.openai,
+    id: Model.ID.make("gpt-6.3-astra"),
+    variant: Model.VariantID.make("persistent"),
+  })
+  const step = (input: Partial<SessionStep> = {}) =>
+    hooks
+      .trigger("session", "experimental.step", { sessionID, model, wake: false, history: [], system: [], ...input })
+      .pipe(Effect.map((event) => event.system))
+  return { model, step }
 }
 
 const request = Effect.fn(function* (
@@ -452,6 +468,75 @@ describe("OpenAIPlugin", () => {
       expect(prepared.options.http).toBeUndefined()
       expect(defaulted.options.webSocket).toBeUndefined()
       expect(disabled.options.webSocket).toBeUndefined()
+    }),
+  )
+
+  it.effect("times only root Persistent steps and renews on a long-running step or a new task", () =>
+    Effect.gen(function* () {
+      yield* addPlugin()
+      const hooks = yield* PluginHooks.Service
+      const sessionID = Session.ID.make("ses_clock")
+      const { model, step } = persistentSteps(hooks, sessionID)
+      expect(yield* step({ parentID: sessionID })).toEqual([])
+      expect(yield* step({ model: { ...model, variant: Model.VariantID.make("high") } })).toEqual([])
+      expect(yield* step({ model: { ...model, id: Model.ID.make("gpt-6.2-astra") } })).toEqual([])
+      const history = yield* step({ wake: true })
+      const first = required(history[0])
+      expect(first.text).toContain("1970-01-02T00:00:00.000Z")
+      expect(first.text).toContain("<persistent_mode>")
+      const high = { ...model, variant: Model.VariantID.make("high") }
+      const off = required((yield* step({ model: high, history }))[0])
+      expect(off.text).toContain("disabled")
+      const disabled = [...history, off]
+      expect(yield* step({ model: high, history: disabled })).toEqual([])
+      expect((yield* step({ history: disabled }))[0]?.text).toContain("<persistent_mode>")
+      yield* TestClock.adjust("999 millis")
+      expect(yield* step({ history })).toEqual([])
+      yield* TestClock.adjust("1 millis")
+      expect(yield* step({ history })).toMatchObject([{ text: "Current UTC time: 1970-01-01T00:00:01.000Z" }])
+      const restored = yield* step({ history: [] })
+      expect(restored[0]?.text).toContain("<persistent_mode>")
+      expect(restored[0]?.text).toContain("1970-01-02T00:00:00.000Z")
+      expect((yield* step({ history, wake: true }))[0]?.text).toContain("1970-01-02T00:00:01.000Z")
+      yield* TestClock.adjust("43198 seconds")
+      expect((yield* step({ history }))[0]?.text).not.toContain("deadline")
+      yield* TestClock.adjust("1 second")
+      expect((yield* step({ history }))[0]?.text).toContain("1970-01-02T12:00:00.000Z")
+      yield* TestClock.adjust("15 hours")
+      const late = yield* step()
+      expect(late[0]?.text).toContain("1970-01-03T03:00:00.000Z")
+      yield* TestClock.adjust("1 hour")
+      expect((yield* step())[0]?.text).toContain("1970-01-03T03:00:00.000Z")
+    }),
+  )
+
+  it.effect("carries the active deadline through compaction and forgets it when the execution ends", () =>
+    Effect.gen(function* () {
+      yield* addPlugin()
+      const hooks = yield* PluginHooks.Service
+      const bus = yield* Bus.Service
+      const sessions = yield* Session.Service
+      const location = yield* Location.Service
+      const session = yield* sessions.create({ location: { directory: location.directory } })
+      const sessionID = session.id
+      const { model, step } = persistentSteps(hooks, sessionID)
+      const grant = yield* step()
+      const deadline = (items: SessionStep["history"]) => required(items[0]).metadata?.["openai.deadline"]
+      yield* TestClock.adjust("3 hours")
+      expect(deadline(yield* step())).toBe(deadline(grant))
+      yield* bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+      yield* drain
+      const next = yield* step()
+      expect(deadline(next)).not.toBe(deadline(grant))
+      yield* TestClock.adjust("1 hour")
+      yield* bus.publish(SessionEvent.Execution.Interrupted, { sessionID, reason: "user" })
+      yield* drain
+      expect(deadline(yield* step())).not.toBe(deadline(next))
+      // Recovered history takes precedence and repopulates the fallback before the next cut.
+      yield* step({ history: grant })
+      expect(deadline(yield* step())).toBe(deadline(grant))
+      yield* step({ history: grant, model: { ...model, variant: Model.VariantID.make("high") } })
+      expect(deadline(yield* step())).not.toBe(deadline(grant))
     }),
   )
 
