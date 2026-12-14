@@ -1265,29 +1265,37 @@ describe("SessionRunnerLLM", () => {
     },
   )
 
-  scenario("a model switch during step hook retry cannot relabel the interrupted assistant", function* (s) {
-    const hooks = yield* PluginHooks.Service
-    yield* hooks.register("session", "experimental.step", (event) =>
-      Effect.sync(() => {
-        event.system.push({ text: "only for " + event.model.id })
-      }),
-    )
-    yield* s.llm.push(Stream.fail(rateLimited(5000)), TestLLM.text("ok", "retry"), TestLLM.text("again", "after"))
-    const scheduled = yield* subscribeRetries(s)
-    const run = yield* s.runPrompt("test").pipe(Effect.forkChild)
-    yield* Queue.take(scheduled)
-    yield* s.bus.publish(SessionEvent.ModelSelected, {
-      sessionID,
-      model: { providerID: Provider.ID.make("fake"), id: ID.make("replacement") },
+  for (const target of ["neither", "original", "replacement", "both"]) {
+    scenario(`switching models on retry with step text on ${target}`, function* (s) {
+      const hooks = yield* PluginHooks.Service
+      yield* hooks.register("session", "experimental.step", (event) =>
+        Effect.sync(() => {
+          const selected = event.model.id === "fake-model" ? "original" : "replacement"
+          if (target === "both" || target === selected) event.system.push({ text: "only for " + event.model.id })
+        }),
+      )
+      yield* s.llm.push(Stream.fail(rateLimited(5000)), TestLLM.text("ok", "retry"), TestLLM.text("again", "after"))
+      const scheduled = yield* subscribeRetries(s)
+      const run = yield* s.runPrompt("test").pipe(Effect.forkChild)
+      yield* Queue.take(scheduled)
+      yield* s.bus.publish(SessionEvent.ModelSelected, {
+        sessionID,
+        model: { providerID: Provider.ID.make("fake"), id: ID.make("replacement") },
+      })
+      yield* TestClock.adjust("5 seconds")
+      yield* Fiber.join(run)
+      const assistants = (yield* s.context).filter((m) => m.type === "assistant")
+      expect(assistants.map((m) => String(m.model.id))).toEqual(
+        target === "neither" ? ["replacement"] : ["fake-model", "replacement"],
+      )
+      yield* s.runPrompt("next")
+      const before = target === "both" || target === "original" ? ["only for fake-model"] : []
+      const after = target === "both" || target === "replacement" ? ["only for replacement"] : []
+      expect(systemTexts(s.requests[0])).toEqual(before)
+      expect(systemTexts(s.requests[1])).toEqual(after)
+      expect(systemTexts(s.requests[2])).toEqual([...after, ...after])
     })
-    yield* TestClock.adjust("5 seconds")
-    yield* Fiber.join(run)
-    yield* s.runPrompt("next")
-    expect(systemTexts(s.requests[0])).toEqual(["only for fake-model"])
-    expect(systemTexts(s.requests[1])).toEqual(["only for replacement"])
-    expect(systemTexts(s.requests[2])).toEqual(["only for replacement", "only for replacement"])
-    expect(requireAssistant(yield* s.context).model.id).toBe(ID.make("fake-model"))
-  })
+  }
 
   scenario("keeps step system text in order when a retry reuses the assistant", function* (s) {
     const hooks = yield* PluginHooks.Service

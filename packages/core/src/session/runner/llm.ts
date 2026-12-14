@@ -306,12 +306,9 @@ const layer = Layer.effect(
           ))
         initial = undefined
         const model = loaded.model.ref
-        if (model.id !== route.id || model.providerID !== route.providerID || model.variant !== route.variant) {
-          // Preserve the route that owns a committed contribution when selection changes during backoff.
-          if (retryAttempt !== undefined && loaded.messages.some((m) => m.id === assistantMessageID)) {
-            yield* settleAssistant(sessionID, assistantMessageID)
-            assistantMessageID = SessionMessage.ID.create()
-          }
+        const changed =
+          model.id !== route.id || model.providerID !== route.providerID || model.variant !== route.variant
+        if (changed) {
           route = model
           contribution = undefined
         }
@@ -350,6 +347,14 @@ const layer = Layer.effect(
             system: [],
           })
           contribution = event.system
+        }
+        if (changed && retryAttempt !== undefined) {
+          const existing = loaded.messages.findLast((m) => m.id === assistantMessageID)
+          // Reuse the assistant unless doing so would relabel or discard model-specific step text.
+          if (existing?.type === "assistant" && (existing.metadata?.stepSystem || contribution?.length)) {
+            yield* settleAssistant(sessionID, assistantMessageID)
+            assistantMessageID = SessionMessage.ID.create()
+          }
         }
         for (const item of contribution ?? []) transcript.messages.push(Message.system(item.text))
         const prepared = yield* context.request
