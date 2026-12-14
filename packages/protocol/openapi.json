@@ -36342,6 +36342,9 @@
               "credentialID": {
                 "$ref": "#/components/schemas/Credential.ID"
               },
+              "metadata": {
+                "type": "object"
+              },
               "snapshot": {
                 "$ref": "#/components/schemas/Snapshot.ID"
               },

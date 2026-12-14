@@ -68,7 +68,9 @@ function required<T>(value: T | undefined): T {
   return value
 }
 
-function persistentSteps(hooks: PluginHooks.Interface, sessionID: Session.ID) {
+const persistentSteps = Effect.fn(function* (sessionID = Session.ID.make("ses_clock")) {
+  yield* addPlugin()
+  const hooks = yield* PluginHooks.Service
   const model = Model.Ref.make({
     providerID: Provider.ID.openai,
     id: Model.ID.make("gpt-6.3-astra"),
@@ -78,8 +80,8 @@ function persistentSteps(hooks: PluginHooks.Interface, sessionID: Session.ID) {
     hooks
       .trigger("session", "experimental.step", { sessionID, model, wake: false, history: [], system: [], ...input })
       .pipe(Effect.map((event) => event.system))
-  return { model, step }
-}
+  return { model, step, sessionID }
+})
 
 const request = Effect.fn(function* (
   providerID: Provider.ID,
@@ -471,12 +473,9 @@ describe("OpenAIPlugin", () => {
     }),
   )
 
-  it.effect("times only root Persistent steps and renews on a long-running step or a new task", () =>
+  it.effect("activates and deactivates Persistent instructions only for root Astra sessions", () =>
     Effect.gen(function* () {
-      yield* addPlugin()
-      const hooks = yield* PluginHooks.Service
-      const sessionID = Session.ID.make("ses_clock")
-      const { model, step } = persistentSteps(hooks, sessionID)
+      const { model, step, sessionID } = yield* persistentSteps()
       expect(yield* step({ parentID: sessionID })).toEqual([])
       expect(yield* step({ model: { ...model, variant: Model.VariantID.make("high") } })).toEqual([])
       expect(yield* step({ model: { ...model, id: Model.ID.make("gpt-6.2-astra") } })).toEqual([])
@@ -490,36 +489,63 @@ describe("OpenAIPlugin", () => {
       const disabled = [...history, off]
       expect(yield* step({ model: high, history: disabled })).toEqual([])
       expect((yield* step({ history: disabled }))[0]?.text).toContain("<persistent_mode>")
+    }),
+  )
+
+  it.effect("emits only a clock reminder at the one-second boundary", () =>
+    Effect.gen(function* () {
+      const { step } = yield* persistentSteps()
+      const history = yield* step()
       yield* TestClock.adjust("999 millis")
       expect(yield* step({ history })).toEqual([])
       yield* TestClock.adjust("1 millis")
       expect(yield* step({ history })).toMatchObject([{ text: "Current UTC time: 1970-01-01T00:00:01.000Z" }])
-      const restored = yield* step({ history: [] })
-      expect(restored[0]?.text).toContain("<persistent_mode>")
-      expect(restored[0]?.text).toContain("1970-01-02T00:00:00.000Z")
-      expect((yield* step({ history, wake: true }))[0]?.text).toContain("1970-01-02T00:00:01.000Z")
-      yield* TestClock.adjust("43198 seconds")
-      expect((yield* step({ history }))[0]?.text).not.toContain("deadline")
-      yield* TestClock.adjust("1 second")
-      expect((yield* step({ history }))[0]?.text).toContain("1970-01-02T12:00:00.000Z")
-      yield* TestClock.adjust("15 hours")
-      const late = yield* step()
-      expect(late[0]?.text).toContain("1970-01-03T03:00:00.000Z")
+    }),
+  )
+
+  it.effect("grants a new task a fresh day even before the renewal threshold", () =>
+    Effect.gen(function* () {
+      const { step } = yield* persistentSteps()
+      const history = yield* step()
       yield* TestClock.adjust("1 hour")
-      expect((yield* step())[0]?.text).toContain("1970-01-03T03:00:00.000Z")
+      expect((yield* step({ history, wake: true }))[0]?.text).toContain("1970-01-02T01:00:00.000Z")
+    }),
+  )
+
+  it.effect("renews an ongoing task at twelve hours", () =>
+    Effect.gen(function* () {
+      const { step } = yield* persistentSteps()
+      const history = yield* step()
+      yield* TestClock.adjust("43199 seconds")
+      const before = yield* step({ history })
+      expect(before).toHaveLength(1)
+      expect(before[0]?.text).toContain("Current UTC time:")
+      yield* TestClock.adjust("1 second")
+      expect((yield* step({ history: [...history, ...before] }))[0]?.text).toContain("1970-01-02T12:00:00.000Z")
+    }),
+  )
+
+  it.effect("renews from the actual late step and restores that deadline after compaction", () =>
+    Effect.gen(function* () {
+      const { step } = yield* persistentSteps()
+      const history = yield* step()
+      yield* TestClock.adjust("15 hours")
+      const late = yield* step({ history })
+      expect(late[0]?.text).toContain("1970-01-02T15:00:00.000Z")
+      yield* TestClock.adjust("1 hour")
+      const restored = yield* step()
+      expect(restored[0]?.text).toContain("<persistent_mode>")
+      expect(restored[0]?.text).toContain("1970-01-02T15:00:00.000Z")
     }),
   )
 
   it.effect("carries the active deadline through compaction and forgets it when the execution ends", () =>
     Effect.gen(function* () {
-      yield* addPlugin()
-      const hooks = yield* PluginHooks.Service
       const bus = yield* Bus.Service
       const sessions = yield* Session.Service
       const location = yield* Location.Service
       const session = yield* sessions.create({ location: { directory: location.directory } })
-      const sessionID = session.id
-      const { model, step } = persistentSteps(hooks, sessionID)
+      const { model, step, sessionID } = yield* persistentSteps(session.id)
       const grant = yield* step()
       const deadline = (items: SessionStep["history"]) => required(items[0]).metadata?.["openai.deadline"]
       yield* TestClock.adjust("3 hours")
