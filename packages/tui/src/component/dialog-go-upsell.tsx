@@ -310,6 +310,9 @@ function DialogGoUpsellConnect(props: { canContinue?: () => boolean; onSubscribe
         answer[field.key] = field.default
       }
     }
+    if (oauthMethod.id === "device" && oauthMethod.form?.some((field) => field.key === "client_id")) {
+      answer.client_id = "opencode-tui"
+    }
     trackConnect(
       (async () => {
         try {
