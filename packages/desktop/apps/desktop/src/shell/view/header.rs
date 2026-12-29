@@ -227,7 +227,7 @@ fn header_info_hash(s: &App, i: &SessionInfo) -> u64 {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) fn header(s: &App, p: &Pal, info: Option<&SessionInfo>, t: Option<&Transcript>, toggle_in_strip: bool) -> El {
-    header_with_context(s, p, info, t, toggle_in_strip, None)
+    header_with_context(s, p, info, t, toggle_in_strip, false, None)
 }
 
 pub(super) fn header_with_context(
@@ -236,6 +236,7 @@ pub(super) fn header_with_context(
     info: Option<&SessionInfo>,
     t: Option<&Transcript>,
     toggle_in_strip: bool,
+    animate_side_slot: bool,
     precomputed_ctx: Option<plugins::ContextSnapshot>,
 ) -> El {
     let c = super::chrome::chrome();
@@ -270,7 +271,13 @@ pub(super) fn header_with_context(
     let target = info.map_or("none", |i| i.id.as_str());
     with_prefixed_key("session-header-", target, |region_key| {
         rune::region_with(region_key, inputs, || {
-            let context = HeaderContext { toggle_in_strip, launch, plugins: ctx_snap, info_hash };
+            let context = HeaderContext {
+                toggle_in_strip,
+                animate_side_slot,
+                launch,
+                plugins: ctx_snap,
+                info_hash,
+            };
             col().w_full().child(header_in_with_toggle(s, p, info, t, "", context))
         })
     })
@@ -286,6 +293,7 @@ pub(super) fn header_with_context(
 pub(crate) fn header_in(s: &App, p: &Pal, info: Option<&SessionInfo>, t: Option<&Transcript>, scope: &str) -> El {
     let context = HeaderContext {
         toggle_in_strip: crate::panels::view::toggle_in_strip(s),
+        animate_side_slot: false,
         launch: false,
         plugins: None,
         info_hash: None,
@@ -295,6 +303,7 @@ pub(crate) fn header_in(s: &App, p: &Pal, info: Option<&SessionInfo>, t: Option<
 
 struct HeaderContext {
     toggle_in_strip: bool,
+    animate_side_slot: bool,
     launch: bool,
     plugins: Option<plugins::ContextSnapshot>,
     info_hash: Option<u64>,
@@ -308,7 +317,13 @@ fn header_in_with_toggle(
     scope: &str,
     context: HeaderContext,
 ) -> El {
-    let HeaderContext { toggle_in_strip, launch, plugins: precomputed_ctx, info_hash } = context;
+    let HeaderContext {
+        toggle_in_strip,
+        animate_side_slot,
+        launch,
+        plugins: precomputed_ctx,
+        info_hash,
+    } = context;
     let reserve_side = !toggle_in_strip && s.fixture_run.stage.is_none();
     let inset_end = if s.tab_layout().has_sidebar() { 10.0 } else { 12.0 };
     let status_el = crate::session_state::status(s, p);
@@ -442,7 +457,7 @@ fn header_in_with_toggle(
         .children(s.fixture_run.stage.is_none().then(|| {
             let slot = el().key("header-side-slot").ml(-8.0).h(28.0);
             if scope.is_empty() {
-                crate::panels::view::header_slot_width(s, reserve_side, slot)
+                crate::panels::view::header_slot_width(s, reserve_side, animate_side_slot, slot)
             } else {
                 slot.w(if reserve_side { 36.0 } else { 0.0 })
             }
