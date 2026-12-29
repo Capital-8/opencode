@@ -472,9 +472,12 @@ const layer = Layer.effect(
               input.message ? new CorrectedError({ feedback: input.message }) : new DeclinedError(),
             )
             pending.delete(input.requestID)
+            // Only requests from the same message form a batch; sourceless requests are unrelated.
+            const messageID = existing.request.source?.messageID
+            if (messageID === undefined) return
             for (const [id, item] of pending) {
               if (item.request.sessionID !== existing.request.sessionID) continue
-              if (item.request.source?.messageID !== existing.request.source?.messageID) continue
+              if (item.request.source?.messageID !== messageID) continue
               yield* bus.publish(Permission.Event.Replied, {
                 sessionID: item.request.sessionID,
                 requestID: item.request.id,
