@@ -619,7 +619,7 @@ impl ComposerHost for App {
         }
     }
     fn composer_face(&self, p: &Pal) -> Option<Vec<El>> {
-        session_view::dock::face(self, p).or_else(|| crate::dictation::takeover_face(self, p))
+        session_view::dock::face(self, p)
     }
     fn composer_face_transition(&self) -> Transition {
         crate::question::face_transition(self)
@@ -641,6 +641,9 @@ impl ComposerHost for App {
     }
     fn composer_before_editor(&self, p: &Pal) -> Option<El> {
         crate::dictation::preview(self, p)
+    }
+    fn composer_editor_face(&self, p: &Pal) -> Option<El> {
+        crate::dictation::takeover_editor(self, p)
     }
     fn composer_held_height(&self) -> Option<f32> {
         self.kernel.slots.get(&crate::suggestions::SUGGEST).state.held_height()
