@@ -1284,6 +1284,7 @@ dependencies = [
  "opencode-kernel",
  "opencode-ui",
  "rune",
+ "rune-theme-opencode",
 ]
 
 [[package]]
