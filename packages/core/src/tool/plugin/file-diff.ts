@@ -37,7 +37,15 @@ function countLines(text: string) {
   return count
 }
 
-// When Myers diff hits its timeout, omit the patch and count lines in the differing middle span.
+function formatSpan(sign: "+" | "-", text: string) {
+  if (text === "") return ""
+  const ended = text.endsWith("\n")
+  const body = ended ? text.slice(0, -1) : text
+  return `${sign}${body.replaceAll("\n", "\n" + sign)}\n${ended ? "" : "\\ No newline at end of file\n"}`
+}
+
+// When Myers diff hits its timeout, emit one valid coarse hunk covering the differing middle span in linear time so
+// consumers that render or apply the patch (such as permission previews and ACP) still see the full change.
 function fallback(file: string, before: string, after: string, status: typeof FileDiff.Info.Type.status) {
   const min = Math.min(before.length, after.length)
   let start = 0
@@ -60,12 +68,21 @@ function fallback(file: string, before: string, after: string, status: typeof Fi
     afterEnd += shift
   }
 
+  const removed = before.slice(start, beforeEnd)
+  const added = after.slice(start, afterEnd)
+  const deletions = countLines(removed)
+  const additions = countLines(added)
+  const prefix = countLines(before.slice(0, start))
+  const oldStart = deletions === 0 ? prefix : prefix + 1
+  const newStart = additions === 0 ? prefix : prefix + 1
+  const range = `@@ -${oldStart},${deletions} +${newStart},${additions} @@`
+
   return {
     file,
-    patch: "",
+    patch: `${header(file)}${range}\n${formatSpan("-", removed)}${formatSpan("+", added)}`,
     status,
-    additions: countLines(after.slice(start, afterEnd)),
-    deletions: countLines(before.slice(start, beforeEnd)),
+    additions,
+    deletions,
   }
 }
 
@@ -74,14 +91,11 @@ function fallback(file: string, before: string, after: string, status: typeof Fi
 function whole(file: string, before: string, after: string, status: typeof FileDiff.Info.Type.status) {
   const added = before === ""
   const text = added ? after : before
-  const sign = added ? "+" : "-"
-  const ended = text.endsWith("\n")
-  const body = ended ? text.slice(0, -1) : text
   const count = countLines(text)
   const range = added ? `@@ -0,0 +1,${count} @@` : `@@ -1,${count} +0,0 @@`
   return {
     file,
-    patch: `${header(file)}${range}\n${sign}${body.replaceAll("\n", "\n" + sign)}\n${ended ? "" : "\\ No newline at end of file\n"}`,
+    patch: `${header(file)}${range}\n${formatSpan(added ? "+" : "-", text)}`,
     status,
     additions: added ? count : 0,
     deletions: added ? 0 : count,
