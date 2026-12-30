@@ -178,7 +178,10 @@ const resolvePrompt = Effect.fnUntraced(function* (
   }
 
   const toolNames = sel
-    ? sel.tools.definitions.map((t) => t.name)
+    ? [
+        ...sel.tools.definitions.map((t) => t.name),
+        ...(sel.tools.codeModeCatalog?.tools.flatMap((entry) => (entry.type === "tool" ? [entry.name] : [])) ?? []),
+      ]
     : Object.hasOwn(values, "core/codemode")
       ? ["execute"]
       : []

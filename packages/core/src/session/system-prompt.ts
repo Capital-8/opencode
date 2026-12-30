@@ -18,7 +18,7 @@ export function make(tools: string[]) {
   return render(PROMPT, tools)
 }
 
-export function render(prompt: string, tools: string[]) {
+export function guidance(tools: readonly string[]) {
   const instructions: string[] = []
   if (tools.includes("shell")) {
     instructions.push(
@@ -36,5 +36,9 @@ export function render(prompt: string, tools: string[]) {
       "- Use the edit tool for targeted changes to existing text files. It replaces the exact text in `oldString` with `newString`, and the values must differ. By default, `oldString` must occur exactly once. If it occurs multiple times, include more surrounding context to make it unique or set `replaceAll` to true to replace every occurrence.",
     )
   }
-  return prompt.replace("${OPENCODE_TOOL_GUIDANCE}", instructions.join("\n"))
+  return instructions.join("\n")
+}
+
+export function render(prompt: string, tools: string[]) {
+  return prompt.replace("${OPENCODE_TOOL_GUIDANCE}", guidance(tools))
 }

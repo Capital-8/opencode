@@ -165,7 +165,10 @@ export const baseTranscript = (
       SystemPart.make(
         input.agent.system
           ? input.agent.system
-          : SessionSystemPrompt.make(input.tools.definitions.map((tool) => tool.name)),
+          : SessionSystemPrompt.make([
+              ...input.tools.definitions.map((tool) => tool.name),
+              ...catalogToolNames(input.tools),
+            ]),
       ),
       {
         ...SystemPart.make(Instructions.join(input.initial)),
@@ -479,11 +482,32 @@ export interface Interface {
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionModelRequest") {}
 
-const replaceCodeModeParallel = (system: Array<SystemPart>): Array<SystemPart> => {
+const catalogToolNames = (tools?: Tool.Snapshot) =>
+  tools?.codeModeCatalog?.tools.flatMap((entry) => (entry.type === "tool" ? [entry.name] : [])) ?? []
+
+const replaceCodeModeParallel = (
+  system: Array<SystemPart>,
+  catalogTools: readonly string[] = [],
+): Array<SystemPart> => {
   const first = system[0]
   if (first === undefined) return system
-  const text = first.text.replace(SessionSystemPrompt.PARALLEL_TOOLS_LINE, SessionSystemPrompt.CODEMODE_PARALLEL_LINE)
-  if (text === first.text) return system
+  const index = first.text.indexOf(SessionSystemPrompt.PARALLEL_TOOLS_LINE)
+  if (index === -1) return system
+  // Override prompts (e.g. gpt-*.txt) run with only direct tool names; re-insert missing catalog guidance.
+  const extra = SessionSystemPrompt.guidance(catalogTools)
+  const missing = extra
+    ? extra
+        .split("\n")
+        .filter((line) => !first.text.includes(line))
+        .join("\n")
+    : ""
+  const replacement = missing
+    ? `${SessionSystemPrompt.CODEMODE_PARALLEL_LINE}\n${missing}`
+    : SessionSystemPrompt.CODEMODE_PARALLEL_LINE
+  const after = first.text.slice(index + SessionSystemPrompt.PARALLEL_TOOLS_LINE.length)
+  // Collapse the empty line left when an override rendered `${OPENCODE_TOOL_GUIDANCE}` with no direct tools.
+  const tail = missing ? after.replace(/^((?:\n- [^\n]+)*)\n\n\n/, "$1\n\n") : after
+  const text = first.text.slice(0, index) + replacement + tail
   return [{ ...first, text }, ...system.slice(1)]
 }
 
@@ -581,7 +605,10 @@ export const layer = Layer.effect(
       const hasExecute = tracked
         ? tracked.tools.some((t) => t.name === "execute")
         : Array.from(hooked.values()).some((t) => t.name === "execute")
-      const system = fullCodeMode && hasExecute ? replaceCodeModeParallel(shaped.system) : shaped.system
+      const system =
+        fullCodeMode && hasExecute
+          ? replaceCodeModeParallel(shaped.system, catalogToolNames(input.tools))
+          : shaped.system
       const entries = Object.entries(shaped.options)
       const generation = Object.fromEntries(
         entries.filter(([k]) => Object.hasOwn(GenerationOptions.fields, k)),

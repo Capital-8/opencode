@@ -10,13 +10,18 @@ import {
   ToolResultPart,
 } from "@opencode/ai/effect"
 import { ChatCompletions } from "@opencode/ai/apis"
-import { Agent } from "@opencode/schema/agent"
 import { Money } from "@opencode/schema/money"
 import { Session } from "@opencode/schema/session"
 import type { SessionRequestKind, SessionRequestMessage } from "@opencode/plugin/effect/session"
+import { Agent } from "@opencode/core/agent"
+import type { CodeModeCatalog } from "@opencode/core/codemode/catalog"
 import { Flag } from "@opencode/core/flag"
 import { Location } from "@opencode/core/location"
+import { Plugin } from "@opencode/core/plugin"
 import { PluginHooks } from "@opencode/core/plugin/hooks"
+import { PluginHost } from "@opencode/core/plugin/host"
+import { OptimizePlugin } from "@opencode/core/plugin/optimize"
+import type { Tool } from "@opencode/core/tool"
 import { Project } from "@opencode/core/project"
 import { AbsolutePath } from "@opencode/core/schema"
 import type { SessionHookMessage } from "@opencode/core/session/hook-message"
@@ -659,6 +664,216 @@ describe("SessionModelRequest Code Mode parallel guidance", () => {
     }).pipe(
       Effect.provideService(SessionModelTransport.Service, transport),
       Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+    ),
+  )
+
+  const catalogTool = (name: string): CodeModeCatalog.Tool => ({
+    type: "tool",
+    name,
+    description: name,
+    signature: `tools.${name}(): Promise<string>`,
+  })
+
+  const makeCatalogTools = (
+    direct: ReadonlyArray<string>,
+    entries: ReadonlyArray<CodeModeCatalog.Tool | CodeModeCatalog.Namespace>,
+  ): Tool.Snapshot => ({
+    ...makeTools(direct),
+    codeModeCatalog: { tools: entries },
+  })
+
+  const harnessSection = (text: string) => {
+    const start = text.indexOf("# Harness")
+    const next = text.indexOf("\n# ", start + 1)
+    return next === -1 ? text.slice(start) : text.slice(start, next + 1)
+  }
+
+  const count = (text: string, needle: string) => text.split(needle).length - 1
+
+  const shellBullets = SessionSystemPrompt.guidance(["shell"]).split("\n")
+  const writeBullet = SessionSystemPrompt.guidance(["write"])
+  const editBullet = SessionSystemPrompt.guidance(["edit"])
+
+  it.effect("renders all 4 tool guidance bullets once for non-GPT full_codemode", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const tools = makeCatalogTools(["execute"], ["shell", "write", "edit", "read"].map(catalogTool))
+      const transcript = SessionModelRequest.baseTranscript({
+        model,
+        messages: [],
+        agent: Agent.Info.default(Agent.defaultID),
+        tools,
+        initial: [],
+      })
+
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.defaultID,
+        model,
+        system: transcript.system,
+        messages: transcript.messages,
+        tools,
+      })
+
+      const text = prepared.request.system[0]?.text ?? ""
+      expect(shellBullets).toHaveLength(2)
+      for (const bullet of [...shellBullets, writeBullet, editBullet]) {
+        expect(count(text, bullet)).toBe(1)
+      }
+      const harness = harnessSection(text)
+      expect(harness).not.toContain("patch")
+      expect(harness).not.toContain("\n\n\n")
+    }).pipe(
+      Effect.provideService(SessionModelTransport.Service, transport),
+      Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+    ),
+  )
+
+  for (const [modelID, marker] of [
+    ["gpt-5.5", "## Intermediate Commentary"],
+    ["gpt-6.2", "# Completing the user's task"],
+    ["gpt-6-astra", "## Autonomy"],
+    ["gpt-6.3-astra", "# Personality"],
+  ] as const) {
+    it.effect(`renders only the 2 shell bullets for ${modelID} full_codemode with OpenAIPlugin override`, () =>
+      Effect.gen(function* () {
+        const agents = yield* Agent.Service
+        const plugins = yield* Plugin.Service
+        yield* agents.transform((editor) => editor.update(Agent.defaultID, () => {}))
+        const host = yield* PluginHost.make(plugins, "test")
+        yield* OptimizePlugin.OpenAIPlugin.effect(host)
+
+        const gptModel = SessionRunnerModel.resolved(
+          languageModel({
+            id: modelID,
+            provider: "test",
+            api: ChatCompletions.with({ baseURL: "https://api.openai.com/v1" }),
+          }),
+          {
+            capabilities: { tools: true, input: ["text"], output: ["text"] },
+            cost: [],
+            limit: { context: 200_000, output: 32_000 },
+          },
+        )
+        const tools = makeCatalogTools(["execute"], ["shell", "patch", "read"].map(catalogTool))
+        const transcript = SessionModelRequest.baseTranscript({
+          model: gptModel,
+          messages: [],
+          agent: Agent.Info.default(Agent.defaultID),
+          tools,
+          initial: [],
+        })
+        const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+        const prepared = yield* requests.primary({
+          session,
+          agent: Agent.defaultID,
+          model: gptModel,
+          system: transcript.system,
+          messages: transcript.messages,
+          tools,
+        })
+
+        const text = prepared.request.system[0]?.text ?? ""
+        expect(text).toContain(marker)
+        for (const bullet of shellBullets) {
+          expect(count(text, bullet)).toBe(1)
+        }
+        expect(text).not.toContain(writeBullet)
+        expect(text).not.toContain(editBullet)
+        const harness = harnessSection(text)
+        expect(harness).not.toContain("patch")
+        expect(harness).not.toContain("\n\n\n")
+      }).pipe(
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+      ),
+    )
+  }
+
+  it.effect(
+    "omits guidance for tools missing from top-level codeModeCatalog and leaves custom agent.system alone",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+        const tools = makeCatalogTools(
+          ["execute"],
+          [
+            catalogTool("shell"),
+            catalogTool("read"),
+            catalogTool("edit"),
+            { type: "namespace", name: "custom", tools: [catalogTool("write")] },
+          ],
+        )
+        const transcript = SessionModelRequest.baseTranscript({
+          model,
+          messages: [],
+          agent: Agent.Info.default(Agent.defaultID),
+          tools,
+          initial: [],
+        })
+        const prepared = yield* requests.primary({
+          session,
+          agent: Agent.defaultID,
+          model,
+          system: transcript.system,
+          messages: transcript.messages,
+          tools,
+        })
+
+        const text = prepared.request.system[0]?.text ?? ""
+        for (const bullet of [...shellBullets, editBullet]) {
+          expect(count(text, bullet)).toBe(1)
+        }
+        expect(text).not.toContain(writeBullet)
+
+        const customSystem = "You are a custom agent."
+        const customTranscript = SessionModelRequest.baseTranscript({
+          model,
+          messages: [],
+          agent: { ...Agent.Info.default(Agent.defaultID), system: customSystem },
+          tools,
+          initial: [],
+        })
+        const customPrepared = yield* requests.primary({
+          session,
+          agent: Agent.defaultID,
+          model,
+          system: customTranscript.system,
+          messages: customTranscript.messages,
+          tools,
+        })
+        expect(customPrepared.request.system[0]?.text).toBe(customSystem)
+      }).pipe(
+        Effect.provideService(SessionModelTransport.Service, transport),
+        Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
+      ),
+  )
+
+  it.effect("keeps vanilla prompts unchanged when codeModeCatalog has no built-in tools", () =>
+    Effect.gen(function* () {
+      const requests = yield* SessionModelRequest.Service.pipe(Effect.provide(SessionModelRequest.layer))
+      const direct = ["read", "shell", "edit", "write"]
+      const tools = makeCatalogTools(direct, [catalogTool("websearch")])
+      const transcript = SessionModelRequest.baseTranscript({
+        model,
+        messages: [],
+        agent: Agent.Info.default(Agent.defaultID),
+        tools,
+        initial: [],
+      })
+      const prepared = yield* requests.primary({
+        session,
+        agent: Agent.defaultID,
+        model,
+        system: transcript.system,
+        messages: transcript.messages,
+        tools,
+      })
+
+      expect(prepared.request.system[0]?.text).toBe(SessionSystemPrompt.make(direct))
+    }).pipe(
+      Effect.provideService(SessionModelTransport.Service, transport),
+      Effect.provide(Flag.testLayer([], { overrides: "-full_codemode" })),
     ),
   )
 })

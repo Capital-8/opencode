@@ -544,4 +544,78 @@ describe("SessionContextUsage", () => {
         expect(usage.media.count).toBe(4)
       }),
   )
+
+  itDb.effect("includes top-level codeModeCatalog tool guidance in live system prompt accounting", () =>
+    Effect.gen(function* () {
+      const database = yield* Database.Service
+      const sessionID = sid("codemode_guidance")
+      yield* database.db
+        .insert(ProjectTable)
+        .values({ id: Project.ID.global, worktree: directory, sandboxes: [] })
+        .onConflictDoNothing()
+        .run()
+        .pipe(Effect.orDie)
+      yield* database.db
+        .insert(SessionTable)
+        .values({
+          id: sessionID,
+          project_id: Project.ID.global,
+          slug: sessionID,
+          directory: "/project",
+          title: sessionID,
+          version: "test",
+          agent: Agent.ID.make("build"),
+          model: { providerID: "openai", id: "gpt-5.5" },
+        })
+        .run()
+        .pipe(Effect.orDie)
+
+      const mockCtx = Layer.mock(SessionContext.Service, {
+        request: {} as SessionContext.Interface["request"],
+        select: (id) =>
+          Effect.succeed({
+            session: { id } as SessionSchema.Info,
+            agent: {
+              id: Agent.ID.make("build"),
+              info: { id: Agent.ID.make("build"), name: "build", permissions: [] } as unknown as Agent.Info,
+            } as SessionContext.Selection["agent"],
+            instructions: Instructions.empty,
+            tools: {
+              definitions: [{ type: "tool", name: "execute", description: "Run JS", inputSchema: { type: "object" } }],
+              codeModeCatalog: {
+                tools: [
+                  { type: "tool", name: "shell", description: "shell", signature: "tools.shell(): Promise<string>" },
+                  { type: "tool", name: "patch", description: "patch", signature: "tools.patch(): Promise<string>" },
+                  { type: "tool", name: "read", description: "read", signature: "tools.read(): Promise<string>" },
+                  {
+                    type: "namespace",
+                    name: "custom",
+                    tools: [
+                      {
+                        type: "tool",
+                        name: "write",
+                        description: "write",
+                        signature: "tools.custom.write(): Promise<string>",
+                      },
+                    ],
+                  },
+                ],
+              },
+            } as unknown as Tool.Snapshot,
+          }),
+      })
+      const env = Layer.mergeAll(
+        mockCtx,
+        Layer.succeed(Location.Service, Location.Service.of({ directory, project })),
+        mockGlobal,
+      )
+
+      const raw = yield* SessionContextUsage.raw({ sessionID, includePrompt: true }).pipe(Effect.provide(env))
+      const base = raw.parts.find((p) => p.ref?.kind === "system" && p.ref.source === "core/system-model")
+      expect(base?.text).toContain("Prefer dedicated tools over shell commands")
+      expect(base?.text).toContain("Do not chain shell commands with separators")
+      expect(base?.text).not.toContain("Use the write tool to create files")
+      expect(base?.text).not.toContain("Use the edit tool for targeted changes")
+    }),
+  )
 })
