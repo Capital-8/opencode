@@ -192,15 +192,3 @@ function nodesHavePart(nodes: readonly SessionNode[], ref: PartRef): boolean {
 export function groupHasPart(row: SessionGroup, ref: PartRef) {
   return nodesHavePart(row.children, ref)
 }
-
-export function hasPart(rows: SessionRow[], ref: PartRef) {
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i]
-    if (row.type === "part") {
-      if (row.ref.messageID === ref.messageID && row.ref.partID === ref.partID) return true
-      continue
-    }
-    if (row.type === "group" && groupHasPart(row, ref)) return true
-  }
-  return false
-}
