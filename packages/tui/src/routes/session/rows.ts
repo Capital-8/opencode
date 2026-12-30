@@ -7,8 +7,8 @@ import { useClient } from "../../context/client"
 import {
   append,
   completePrevious,
+  groupHasPart,
   groupRefs,
-  hasPart,
   messagePath,
   partitionPending,
   partPath,
@@ -17,6 +17,7 @@ import {
   type CacheUsage,
   type PartRef,
   type ProjectionEntry,
+  type SessionNode,
   type SessionRow,
   type Verbosity,
   defaultVerbosity,
@@ -63,6 +64,7 @@ export function createSessionRows(
   const client = useClient()
   const config = useConfig()
   const [rows, setRows] = createStore<(SessionRow & { key?: string })[]>([])
+  const seenParts = new Set<string>()
   const revertBoundary = () => data.session.get(sessionID())?.revert?.messageID
   const turnTokens = () => Boolean(config.data.debug?.turn_tokens)
   const verbosity = () => config.data.session?.verbosity ?? defaultVerbosity
@@ -105,6 +107,8 @@ export function createSessionRows(
   // Rows inserted live carry no key, so key the current rows too before matching.
   function rebuild() {
     const before = rows.length
+    const next = reduce()
+    collectPartKeys(next, seenParts)
     batch(() => {
       setRows(
         produce((draft) => {
@@ -115,7 +119,7 @@ export function createSessionRows(
       )
       setRows(
         reconcile(
-          reduce().map((row) => ({ ...row, key: rowKey(row) })),
+          next.map((row) => ({ ...row, key: rowKey(row) })),
           { key: "key" },
         ),
       )
@@ -222,23 +226,26 @@ export function createSessionRows(
       }),
     )
 
-  const appendPart = (ref: PartRef, part: AppendPart) =>
+  const appendPart = (ref: PartRef, part: AppendPart) => {
+    const key = partKey(ref)
+    const seen = seenParts.has(key)
+    if (seen && (part.type !== "reasoning" || part.time?.completed === undefined)) return
     setRows(
       produce((draft) => {
-        if (!hasPart(draft, ref)) {
+        if (!seen) {
           append(draft, ref, part, queuedStart(draft), verbosity())
+          seenParts.add(key)
           return
         }
-        if (part.type !== "reasoning" || part.time?.completed === undefined) return
-        const row = draft.find(
-          (row) =>
-            row.type === "group" &&
-            row.kind === "reasoning" &&
-            groupRefs(row).some((item) => item.messageID === ref.messageID && item.partID === ref.partID),
-        )
-        if (row?.type === "group" && row.kind === "reasoning") row.completed = true
+        for (let i = draft.length - 1; i >= 0; i--) {
+          const row = draft[i]
+          if (row.type !== "group" || row.kind !== "reasoning" || !groupHasPart(row, ref)) continue
+          row.completed = true
+          return
+        }
       }),
     )
+  }
 
   const appendFooter = (messageID: string) =>
     setRows(
@@ -346,6 +353,27 @@ export function createSessionRows(
   onCleanup(() => subscriptions.forEach((unsubscribe) => unsubscribe()))
 
   return rows
+}
+
+function partKey(ref: PartRef) {
+  return `${ref.messageID}\0${ref.partID}`
+}
+
+function collectPartKeys(rows: readonly SessionRow[], seen: Set<string>) {
+  seen.clear()
+  const visit = (nodes: readonly SessionNode[]) => {
+    for (const node of nodes) {
+      if (node.type === "group") {
+        visit(node.children)
+        continue
+      }
+      if (node.entry.type === "part") seen.add(partKey(node.entry.ref))
+    }
+  }
+  for (const row of rows) {
+    if (row.type === "part") seen.add(partKey(row.ref))
+    if (row.type === "group") visit(row.children)
+  }
 }
 
 function rowKey(row: SessionRow) {

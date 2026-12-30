@@ -163,6 +163,7 @@ export function groupRefs(row: SessionGroup, includePending = false): PartRef[] 
 export function partitionPending(rows: SessionRow[], pending: Set<string>) {
   rows.forEach((row) => {
     if (row.type !== "group" || (row.kind !== "exploration" && row.kind !== "activity")) return
+    if (pending.size === 0 && row.pending.length === 0) return
     // The production exploration rule creates direct part children. Preserve the
     // existing stable partition order when permissions are admitted or dismissed.
     // Activity groups render blocked tools outside the summary without reordering.
@@ -175,10 +176,31 @@ export function partitionPending(rows: SessionRow[], pending: Set<string>) {
   })
 }
 
+function nodesHavePart(nodes: readonly SessionNode[], ref: PartRef): boolean {
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]
+    if (node.type === "group") {
+      if (nodesHavePart(node.children, ref)) return true
+      continue
+    }
+    if (node.entry.type === "part" && node.entry.ref.messageID === ref.messageID && node.entry.ref.partID === ref.partID)
+      return true
+  }
+  return false
+}
+
+export function groupHasPart(row: SessionGroup, ref: PartRef) {
+  return nodesHavePart(row.children, ref)
+}
+
 export function hasPart(rows: SessionRow[], ref: PartRef) {
-  return rows.some((row) => {
-    if (row.type === "part") return row.ref.messageID === ref.messageID && row.ref.partID === ref.partID
-    if (row.type !== "group") return false
-    return groupRefs(row, true).some((item) => item.messageID === ref.messageID && item.partID === ref.partID)
-  })
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]
+    if (row.type === "part") {
+      if (row.ref.messageID === ref.messageID && row.ref.partID === ref.partID) return true
+      continue
+    }
+    if (row.type === "group" && groupHasPart(row, ref)) return true
+  }
+  return false
 }
