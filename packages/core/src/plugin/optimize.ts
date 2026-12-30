@@ -125,7 +125,14 @@ function make(id: string, input: readonly Rule[] | Rule["optimize"], mode: Mode 
           if ((yield* ctx.agent.get({ agentID: event.agent })).data.system) return
           const system = event.system[0]
           if (!system) return
-          const text = applyRules(system.text, model, Object.keys(event.tools), pluginRules)
+          // Code Mode catalog tools are absent from event.tools; keep guidance already rendered into system.text.
+          const toolNames = [
+            ...Object.keys(event.tools),
+            ...(["shell", "write", "edit"] as const).filter((name) =>
+              system.text.includes(SessionSystemPrompt.guidance([name])),
+            ),
+          ]
+          const text = applyRules(system.text, model, toolNames, pluginRules)
           event.system[0] = { ...system, text }
         }).pipe(Effect.catch(() => Effect.void))
       yield* ctx.session.hook("context", hook)

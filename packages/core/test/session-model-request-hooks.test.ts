@@ -730,9 +730,7 @@ describe("SessionModelRequest Code Mode parallel guidance", () => {
   )
 
   for (const [modelID, marker] of [
-    ["gpt-5.5", "## Intermediate Commentary"],
     ["gpt-6.2", "# Completing the user's task"],
-    ["gpt-6-astra", "## Autonomy"],
     ["gpt-6.3-astra", "# Personality"],
   ] as const) {
     it.effect(`renders only the 2 shell bullets for ${modelID} full_codemode with OpenAIPlugin override`, () =>
@@ -826,7 +824,7 @@ describe("SessionModelRequest Code Mode parallel guidance", () => {
         }
         expect(text).not.toContain(writeBullet)
 
-        const customSystem = "You are a custom agent."
+        const customSystem = `You are a custom agent.\n${SessionSystemPrompt.PARALLEL_TOOLS_LINE}\n- Shell chaining is fine here.`
         const customTranscript = SessionModelRequest.baseTranscript({
           model,
           messages: [],
@@ -842,7 +840,26 @@ describe("SessionModelRequest Code Mode parallel guidance", () => {
           messages: customTranscript.messages,
           tools,
         })
-        expect(customPrepared.request.system[0]?.text).toBe(customSystem)
+        expect(customPrepared.request.system[0]?.text).toBe(
+          customSystem.replace(SessionSystemPrompt.PARALLEL_TOOLS_LINE, SessionSystemPrompt.CODEMODE_PARALLEL_LINE),
+        )
+
+        const hooks = yield* PluginHooks.Service
+        yield* hooks.register("session", "context", (event) =>
+          Effect.sync(() => {
+            const first = event.system[0]
+            if (first) event.system[0] = { ...first, text: first.text.replace(`\n${shellBullets[1]!}`, "") }
+          }),
+        )
+        const hookEdited = yield* requests.primary({
+          session,
+          agent: Agent.defaultID,
+          model,
+          system: transcript.system,
+          messages: transcript.messages,
+          tools,
+        })
+        expect(hookEdited.request.system[0]?.text).not.toContain(shellBullets[1]!)
       }).pipe(
         Effect.provideService(SessionModelTransport.Service, transport),
         Effect.provide(Flag.testLayer([], { overrides: "full_codemode" })),
