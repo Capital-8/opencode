@@ -50,7 +50,7 @@ pub fn normalize_codemode_tool_name<'a>(raw_tool: &'a str, bun_method: Option<&s
         "fetch" => Cow::Borrowed("webfetch"),
         "search" => Cow::Borrowed(CODEMODE_SEARCH_TOOL),
         "agent" => Cow::Borrowed("subagent"),
-        "llm" => Cow::Borrowed(CODEMODE_LLM_TOOL),
+        "llm" | "generate.text" | "generate_text" => Cow::Borrowed(CODEMODE_LLM_TOOL),
         other => Cow::Borrowed(current_tool_name(other)),
     }
 }

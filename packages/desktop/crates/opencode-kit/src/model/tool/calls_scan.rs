@@ -191,7 +191,7 @@ impl<'de> RawInputState<'de> {
                 edit: matches!(raw_tool, "edit" | "multiedit"),
                 write: raw_tool == "write",
                 exec: raw_tool == "execute",
-                llm: matches!(raw_tool, "llm" | CODEMODE_LLM_TOOL),
+                llm: matches!(raw_tool, "llm" | "generate.text" | "generate_text" | CODEMODE_LLM_TOOL),
                 question: raw_tool == "question",
             },
             scan: InputScanBuilder::empty(),

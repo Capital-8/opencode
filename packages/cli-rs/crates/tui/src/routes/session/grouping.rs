@@ -453,7 +453,7 @@ fn script_counts(tool: &SessionMessageAssistantTool) -> (usize, usize, usize) {
         |(agents, workers, llm), name| match name {
             "agent" | "subagent" | "task" => (agents + 1, workers, llm),
             "agent.start" => (agents, workers + 1, llm),
-            "llm" => (agents, workers, llm + 1),
+            "llm" | "generate.text" | "generate_text" => (agents, workers, llm + 1),
             _ => (agents, workers, llm),
         },
     )
