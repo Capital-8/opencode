@@ -54,6 +54,7 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
         wire::{DeviceConnection, DeviceInfo, DeviceKind, DeviceStatus},
     };
     on(s, Page::Devices);
+    let now_ms = *s.now_ms;
     let sp = s.kernel.slots.get_mut(&super::SETTINGS_PAGES);
     let server = sp.server.key.clone();
     let hailmary = DeviceInfo {
@@ -61,6 +62,7 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
         name: Some("hailmary".into()),
         role: "worker".into(),
         kind: DeviceKind::Worker,
+        capabilities: vec!["worker".into()],
         platform: Some("darwin/arm64".into()),
         paired_at: None,
         last_seen: None,
@@ -77,8 +79,9 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
         DeviceInfo {
             id: "apollo".into(),
             name: Some("apollo".into()),
-            role: "worker".into(),
-            kind: DeviceKind::Worker,
+            role: "desktop".into(),
+            kind: DeviceKind::Client,
+            capabilities: vec!["client".into(), "worker".into()],
             platform: Some("linux/x64".into()),
             paired_at: None,
             last_seen: None,
@@ -95,11 +98,12 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
         DeviceInfo {
             id: "serenity".into(),
             name: Some("serenity".into()),
-            role: "worker".into(),
-            kind: DeviceKind::Worker,
+            role: "desktop".into(),
+            kind: DeviceKind::Client,
+            capabilities: vec!["client".into(), "worker".into()],
             platform: Some("darwin/arm64".into()),
             paired_at: None,
-            last_seen: None,
+            last_seen: Some(now_ms.saturating_sub(3 * 60 * 60 * 1000)),
             current: false,
             running_processes: None,
             status: DeviceStatus::Offline,
@@ -109,6 +113,7 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
             name: Some("iPhone 16".into()),
             role: "client".into(),
             kind: DeviceKind::Client,
+            capabilities: vec!["client".into()],
             platform: Some("iOS 19".into()),
             paired_at: None,
             last_seen: None,
@@ -126,6 +131,7 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
             name: None,
             role: "client".into(),
             kind: DeviceKind::Legacy,
+            capabilities: vec!["client".into()],
             platform: Some("ureq/3.5.0".into()),
             paired_at: None,
             last_seen: None,
@@ -148,6 +154,7 @@ fn seed_devices(s: &mut App, pair_tab: Option<crate::settings::pages::devices::m
             PairPhase::PairCode(Box::new(PairCodeData {
                 id: Some("pair_demo123".into()),
                 code,
+                words: true,
                 urls,
                 hostname: Some("romulus".into()),
                 version: Some("0.0.0-dev-1650".into()),
@@ -294,8 +301,13 @@ rune_register::register!(crate::scenes::SCENE_LIST: crate::scenes::Scene = [
     ("settings-devices", |s| seed_devices(s, None, false)),
     ("settings-devices-pair-mobile", |s| seed_devices(s, Some(crate::settings::pages::devices::machine::PairTab::Mobile), false)),
     ("settings-devices-pair-desktop", |s| seed_devices(s, Some(crate::settings::pages::devices::machine::PairTab::Desktop), false)),
-    ("settings-devices-pair-worker", |s| seed_devices(s, Some(crate::settings::pages::devices::machine::PairTab::Worker), false)),
+    ("settings-devices-pair-headless", |s| seed_devices(s, Some(crate::settings::pages::devices::machine::PairTab::Headless), false)),
     ("settings-devices-remove", |s| seed_devices(s, None, true)),
+    ("settings-server-add-pair", |s| {
+        seed_devices(s, None, false);
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::servers::dialog::open_pair(s, "amber-falcon-river-stone", &mut rune::Tx::default());
+    }),
     ("settings-experimental", |s| on(s, Page::Experimental)),
     ("settings-about", |s| on(s, Page::About)),
     // Settings search for "notif": its results in the rail, Preferences beside them.
